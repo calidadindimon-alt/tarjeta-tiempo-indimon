@@ -36,6 +36,8 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(db, 'permisos/p2'), { trabajador: 'BETO PRUEBA', trabajador_cedula: '222', estado: 'pendiente', firmantes: FIRMANTES(false) });
   await setDoc(doc(db, 'permisos/p3'), { trabajador: 'Ana Prueba', trabajador_cedula: null, estado: 'aprobado' });
   await setDoc(doc(db, 'desprendibles/d1'), { trabajador_cedula: '111', estado: 'pendiente', enlace_documento: 'https://drive.google.com/x' });
+  await setDoc(doc(db, 'desprendibles_archivos/d1__0'), { desprendible_id: 'd1', trabajador_cedula: '111', parte: 0, total: 1, datos: 'JVBERi0=' });
+  await setDoc(doc(db, 'desprendibles_archivos/d9__0'), { desprendible_id: 'd9', trabajador_cedula: '222', parte: 0, total: 1, datos: 'JVBERi0=' });
   await setDoc(doc(db, 'catalogos/listas'), { obras: ['BODEGA'] });
   // Supervisores: sup1 activo con BODEGA; sup2 desactivado.
   await setDoc(doc(db, 'supervisores/sup1'), { nombre: 'SUPER UNO', correo: 'super1@indimon.com', obras: ['BODEGA'], activo: true, debe_cambiar_clave: true });
@@ -79,6 +81,7 @@ await caso(G, 'sí lista nombres para el ingreso (empleados_publico)', SI, () =>
 await caso(G, 'sí lee catálogos (obras, horarios)', SI, () => getDoc(doc(anon, 'catalogos/listas')));
 await caso(G, 'sí abre UN permiso por su enlace', SI, () => getDoc(doc(anon, 'permisos/p1')));
 await caso(G, 'sí abre UN desprendible por su enlace', SI, () => getDoc(doc(anon, 'desprendibles/d1')));
+await caso(G, 'NO abre el ARCHIVO del desprendible sin sesión', NO, () => getDoc(doc(anon, 'desprendibles_archivos/d1__0')));
 await caso(G, 'sí crea una solicitud de permiso pendiente', SI, () => setDoc(doc(anon, 'permisos/nuevo'), { trabajador: 'ANA PRUEBA', trabajador_cedula: '111', tipo: 'Cita médica (urgencia o especialista)', fecha: '2026-11-20', estado: 'pendiente', firmantes: FIRMANTES(false) }));
 await caso(G, 'sí firma de último y aprueba (con aprobado_en)', SI, () => updateDoc(doc(anon, 'permisos/p1'), { 'firmantes.rrhh.firmado': true, estado: 'aprobado', aprobado_en: '2026-10-30T12:00:00Z' }));
 await caso(G, 'sí firma un desprendible por su enlace', SI, () => updateDoc(doc(anon, 'desprendibles/d1'), { firmado_por: 'ANA', firma: 'x', estado: 'firmado', firmado_en: '2026-10-30' }));
@@ -97,6 +100,11 @@ await caso(C, 'sí lista SUS permisos (Mi historial)', SI, () => getDocs(query(c
 await caso(C, 'NO lista permisos sin cédula de toda la empresa', NO, () => getDocs(query(collection(ana, 'permisos'), where('trabajador_cedula', '==', null))));
 await caso(C, 'NO lista permisos de otro', NO, () => getDocs(query(collection(ana, 'permisos'), where('trabajador_cedula', '==', '222'))));
 await caso(C, 'sí lista SUS desprendibles (Mi nómina)', SI, () => getDocs(query(collection(ana, 'desprendibles'), where('trabajador_cedula', '==', '111'))));
+await caso(C, 'sí abre el archivo de SU desprendible', SI, () => getDoc(doc(ana, 'desprendibles_archivos/d1__0')));
+await caso(C, 'NO abre el archivo del desprendible de otro', NO, () => getDoc(doc(ana, 'desprendibles_archivos/d9__0')));
+await caso(C, 'NO lista los archivos de desprendibles', NO, () => getDocs(collection(ana, 'desprendibles_archivos')));
+await caso(C, 'NO sube archivos de desprendibles', NO, () => setDoc(doc(ana, 'desprendibles_archivos/x__0'), { trabajador_cedula: '111', datos: 'x' }));
+await caso(C, 'NO cambia el archivo de su desprendible', NO, () => updateDoc(doc(ana, 'desprendibles_archivos/d1__0'), { datos: 'otro' }));
 await caso(C, 'sí marca su entrada (escribe su registro de hoy)', SI, () => setDoc(doc(ana, `empleados/111/registros/${HOY}`), { fecha: HOY, entrada: '07:30', estado: 'activo', horas_ordinarias: 0 }));
 
 await caso(C, 'sí sale a una cita y vuelve (salidas_permiso en su registro de hoy)', SI, () => updateDoc(doc(ana, `empleados/111/registros/${HOY}`), { salidas_permiso: [{ motivo: 'Cita médica', sale: '10:00', vuelve: '12:00' }] }));
@@ -116,6 +124,10 @@ await caso(A, 'sí lista los registros de todos (Consolidado)', SI, () => getDoc
 await caso(A, 'sí lista incapacidades', SI, () => getDocs(collection(admin, 'incapacidades')));
 await caso(A, 'sí lista permisos (también los sin cédula)', SI, () => getDocs(collection(admin, 'permisos')));
 await caso(A, 'sí crea desprendibles', SI, () => setDoc(doc(admin, 'desprendibles/d2'), { trabajador_cedula: '222', estado: 'pendiente' }));
+await caso(A, 'sí sube el archivo de un desprendible', SI, () => setDoc(doc(admin, 'desprendibles_archivos/d2__0'), { desprendible_id: 'd2', trabajador_cedula: '222', parte: 0, total: 1, datos: 'JVBERi0=' }));
+await caso(A, 'sí abre cualquier archivo de desprendible', SI, () => getDoc(doc(admin, 'desprendibles_archivos/d9__0')));
+await caso(A, 'NO modifica un archivo ya subido', NO, () => updateDoc(doc(admin, 'desprendibles_archivos/d2__0'), { datos: 'otro' }));
+await caso(A, 'sí borra el archivo de un desprendible', SI, () => deleteDoc(doc(admin, 'desprendibles_archivos/d2__0')));
 await caso(A, 'sí pasa un permiso a nómina (marca)', SI, () => updateDoc(doc(admin, 'permisos/p1'), { nomina_sincronizada: true }));
 await caso(A, 'sí vincula un permiso sin cédula', SI, () => updateDoc(doc(admin, 'permisos/p3'), { trabajador_cedula: '111' }));
 await caso(A, 'sí decide sobre el permiso personal de un colaborador', SI, () => updateDoc(doc(admin, `empleados/111/registros/${HOY}`), { 'decisiones_permiso.0': { decision: 'descuenta', horas: 2 } }));
