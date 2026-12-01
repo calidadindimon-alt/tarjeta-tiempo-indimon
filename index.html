@@ -14837,8 +14837,11 @@
             const halladas = new Map();
             const desconocidas = [];
             for (const m of limpio.matchAll(/\d{5,12}/g)) {
-                const antes = limpio.slice(Math.max(0, m.index - 30), m.index);
-                const conEtiqueta = /C\.?\s?C\b|CEDULA|IDENTIFICACION|DOCUMENTO|\bID\b/.test(antes);
+                // La etiqueta tiene que ir pegada al número: antes ("C.C. 1.234.567", "Identificación: …") o después
+                // ("1234567890 CC", como lo saca el programa de nómina de INDIMON).
+                const antes = limpio.slice(Math.max(0, m.index - 20), m.index);
+                const despues = limpio.slice(m.index + m[0].length, m.index + m[0].length + 10);
+                const conEtiqueta = /(C\.?\s?C\.?|CEDULA|IDENTIFICACION|DOCUMENTO|\bID)[\s:.#NO°º-]{0,6}$/.test(antes) || /^[\s:-]{0,4}(C\.?\s?C\b|CEDULA)/.test(despues);
                 if (!cedulasConocidas.has(m[0])) { if (conEtiqueta && m[0].length >= 6) desconocidas.push(m[0]); continue; }
                 halladas.set(m[0], (halladas.get(m[0]) || false) || conEtiqueta);
             }
