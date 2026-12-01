@@ -14596,24 +14596,101 @@
         };
         document.getElementById('desp-filtro-nombre').addEventListener('input', renderHistorialDesprendibles);
 
-        document.getElementById('btn-exportar-desprendibles').addEventListener('click', () => {
-            if (desprendiblesCache.length === 0) return UI.showAlert("Aviso", "No hay desprendibles para exportar.", "info");
-            let csvContent = "data:text/csv;charset=utf-8,\uFEFF";
-            csvContent += "TRABAJADOR;CEDULA;N NOMINA;PERIODO INICIO;PERIODO FIN;ESTADO;FIRMADO EN;ENLACE DOCUMENTO\n";
-            desprendiblesCache.forEach(d => {
-                const row = [
-                    d.trabajador || '', d.trabajador_cedula || '', d.nomina_numero || '',
-                    d.periodo_inicio || '', d.periodo_fin || '', d.estado === 'firmado' ? 'Firmado' : 'Pendiente',
-                    d.firmado_en || '', d.enlace_documento || ''
-                ].map(sanitizeCsvField).join(";");
-                csvContent += row + "\n";
+        // Excel de desprendibles con el mismo estilo de la Tarjeta de Tiempo: encabezado azul, resumen, estado en color,
+        // cargo de cada persona y la imagen de la firma dentro de la celda (evidencia de que lo recibió).
+        function construirLibroDesprendibles(ExcelJS, lista, perfiles, filtroDescripcion) {
+            const C = { navy: 'FF1F3864', light: 'FFD9E1F2', grey: 'FFA6A6A6', white: 'FFFFFFFF', gris: 'FF7F7F7F', ok: 'FFE2EFDA', okTxt: 'FF375623', pend: 'FFFFF2CC', pendTxt: 'FF7F6000' };
+            const relleno = (c) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: c } });
+            const fino = { style: 'thin', color: { argb: C.grey } };
+            const CAJA = { top: fino, left: fino, bottom: fino, right: fino };
+            const fechaExcel = (f) => { const [y, m, d] = String(f || '').slice(0, 10).split('-').map(Number); return y ? new Date(Date.UTC(y, m - 1, d)) : ''; };
+            const wb = new ExcelJS.Workbook();
+            wb.creator = 'Tarjeta de Tiempo INDIMON';
+            wb.created = new Date();
+            const ws = wb.addWorksheet('Desprendibles', { properties: { tabColor: { argb: C.navy } }, views: [{ state: 'frozen', ySplit: 9, showGridLines: false }] });
+            const cols = [['N°', 5], ['Trabajador', 34], ['Cédula', 13], ['Cargo', 22], ['N° nómina', 9], ['Período desde', 12], ['Período hasta', 12], ['Estado', 11], ['Firmado por', 30], ['Fecha y hora de firma', 19], ['Firma', 22], ['Documento', 22]];
+            const N = cols.length, ULT = String.fromCharCode(64 + N);
+            ws.columns = cols.map(([, w]) => ({ width: w }));
+            const poner = (fila, col, v, st = {}) => {
+                const c = ws.getCell(fila, col);
+                c.value = v;
+                c.font = { name: 'Arial', size: 10, ...(st.font || {}) };
+                if (st.fill) c.fill = relleno(st.fill);
+                if (st.numFmt) c.numFmt = st.numFmt;
+                if (st.align) c.alignment = st.align;
+                if (st.border) c.border = st.border;
+                return c;
+            };
+            ws.mergeCells(`A1:${ULT}1`);
+            poner(1, 1, 'CONTROL DE DESPRENDIBLES DE PAGO — INDIMON S.A.S.', { font: { bold: true, size: 16, color: { argb: C.white } }, fill: C.navy, align: { horizontal: 'center', vertical: 'middle' } });
+            ws.getRow(1).height = 28;
+            ws.mergeCells(`A2:${ULT}2`);
+            poner(2, 1, 'Desprendibles entregados a cada colaborador y su firma de recibido', { font: { italic: true, color: { argb: 'FF595959' } }, align: { horizontal: 'center' } });
+            const firmados = lista.filter(d => d.estado === 'firmado').length;
+            [[4, 'Generado:', fechaHoraPermiso(new Date().toISOString())], [5, 'Filtro:', filtroDescripcion], [6, 'Total:', `${lista.length} desprendible${lista.length === 1 ? '' : 's'}`]].forEach(([f, t, v]) => {
+                poner(f, 2, t, { font: { bold: true } });
+                ws.mergeCells(f, 3, f, 5); poner(f, 3, v, { border: { bottom: fino } });
             });
-            const link = document.createElement("a");
-            link.setAttribute("href", encodeURI(csvContent));
-            link.setAttribute("download", `Desprendibles_INDIMON_${getTodayStr()}.csv`);
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+            const caja = (fila, col, t, v, fill, color) => {
+                ws.mergeCells(fila, col, fila, col + 1); poner(fila, col, t, { font: { bold: true, color: { argb: color } }, fill, border: CAJA, align: { horizontal: 'center' } });
+                ws.mergeCells(fila + 1, col, fila + 1, col + 1); poner(fila + 1, col, v, { font: { bold: true, size: 14, color: { argb: color } }, fill, border: CAJA, align: { horizontal: 'center' } });
+            };
+            caja(4, 8, 'FIRMADOS', firmados, C.ok, C.okTxt);
+            caja(4, 10, 'PENDIENTES', lista.length - firmados, C.pend, C.pendTxt);
+            ws.mergeCells(`A8:${ULT}8`);
+            poner(8, 1, 'DESPRENDIBLES', { font: { bold: true, color: { argb: C.white } }, fill: C.navy, align: { horizontal: 'center' } });
+            cols.forEach(([t], i) => poner(9, i + 1, t, { font: { bold: true }, fill: C.light, border: CAJA, align: { horizontal: 'center', vertical: 'middle', wrapText: true } }));
+            ws.getRow(9).height = 30;
+            if (!lista.length) { ws.mergeCells(`A10:${ULT}10`); poner(10, 1, '(no hay desprendibles con este filtro)', { font: { italic: true, color: { argb: C.gris } }, align: { horizontal: 'center' } }); }
+            lista.forEach((d, i) => {
+                const fila = 10 + i, firmado = d.estado === 'firmado';
+                const docTxt = d.archivo_partes ? `PDF en la app${d.archivo_paginas ? ` (${d.archivo_paginas} pág.)` : ''}` : (d.enlace_documento ? { text: 'Abrir enlace', hyperlink: sanitizeUrl(d.enlace_documento) } : '—');
+                const valores = [i + 1, d.trabajador || '—', d.trabajador_cedula || '', ((perfiles && perfiles.get(String(d.trabajador_cedula || '')))?.cargo || '').toString().toUpperCase(), d.nomina_numero || '',
+                    fechaExcel(d.periodo_inicio), fechaExcel(d.periodo_fin), firmado ? 'Firmado' : 'Pendiente', firmado ? (d.firmado_por || d.trabajador || '') : '', firmado ? fechaHoraPermiso(d.firmado_en) : '', '', docTxt];
+                valores.forEach((v, j) => poner(fila, j + 1, v, {
+                    border: CAJA, numFmt: (j === 5 || j === 6) ? 'dd/mm/yyyy' : undefined,
+                    fill: i % 2 === 1 ? 'FFF7F9FC' : undefined,
+                    font: j === 11 && typeof v === 'object' ? { color: { argb: 'FF0563C1' }, underline: true } : {},
+                    align: { vertical: 'middle', horizontal: [0, 2, 4, 5, 6, 7].includes(j) ? 'center' : 'left', wrapText: j === 1 || j === 8 }
+                }));
+                const est = ws.getCell(fila, 8);
+                est.fill = relleno(firmado ? C.ok : C.pend);
+                est.font = { name: 'Arial', size: 10, bold: true, color: { argb: firmado ? C.okTxt : C.pendTxt } };
+                const m = firmado && /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(String(d.firma || ''));
+                if (m) {
+                    ws.getRow(fila).height = 38;
+                    const id = wb.addImage({ base64: m[2], extension: m[1].toLowerCase() === 'png' ? 'png' : 'jpeg' });
+                    ws.addImage(id, { tl: { col: 10.1, row: fila - 1 + 0.08 }, ext: { width: 140, height: 44 }, editAs: 'oneCell' });
+                } else {
+                    ws.getRow(fila).height = 20;
+                }
+            });
+            ws.autoFilter = { from: { row: 9, column: 1 }, to: { row: 9 + Math.max(lista.length, 1), column: N } };
+            ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '9:9' };
+            return wb;
+        }
+
+        document.getElementById('btn-exportar-desprendibles').addEventListener('click', async () => {
+            if (desprendiblesCache.length === 0) return UI.showAlert("Aviso", "No hay desprendibles para exportar.", "info");
+            const filtro = document.getElementById('desp-filtro-nombre').value.trim().toUpperCase();
+            const lista = desprendiblesCache.filter(d => !filtro || (d.trabajador || '').toUpperCase().includes(filtro))
+                .sort((a, b) => (b.periodo_fin || '').localeCompare(a.periodo_fin || '') || (a.trabajador || '').localeCompare(b.trabajador || '', 'es'));
+            if (lista.length === 0) return UI.showAlert("Aviso", "No hay desprendibles con ese filtro.", "info");
+            const btn = document.getElementById('btn-exportar-desprendibles');
+            btn.disabled = true;
+            try {
+                const [ExcelJS, perfiles] = await Promise.all([cargarExcelJS(),
+                    obtenerPerfilesEmpleados().catch(e => { console.warn('No se pudieron leer los cargos para el Excel de desprendibles:', e); return new Map(); })]);
+                const wb = construirLibroDesprendibles(ExcelJS, lista, perfiles, filtro ? `Nombre contiene "${filtro}"` : 'Todos los desprendibles');
+                const buffer = await wb.xlsx.writeBuffer();
+                descargarBlobComoArchivo(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Desprendibles_INDIMON_${getTodayStr()}.xlsx`);
+                registrarAuditoria('Exportar desprendibles (Excel)', `${lista.length} desprendibles`);
+            } catch (e) {
+                console.error(e);
+                UI.showAlert("Error", e.message && /descargar/i.test(e.message) ? e.message : "No se pudo generar el Excel. Inténtalo de nuevo.", "error");
+            } finally {
+                btn.disabled = false;
+            }
         });
 
         // ------------------------------- Firma remota (abierta desde el enlace individual) -------------------------------
