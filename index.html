@@ -14608,7 +14608,11 @@
             wb.creator = 'Tarjeta de Tiempo INDIMON';
             wb.created = new Date();
             const ws = wb.addWorksheet('Desprendibles', { properties: { tabColor: { argb: C.navy } }, views: [{ state: 'frozen', ySplit: 9, showGridLines: false }] });
-            const cols = [['N°', 5], ['Trabajador', 34], ['Cédula', 13], ['Cargo', 22], ['N° nómina', 9], ['Período desde', 12], ['Período hasta', 12], ['Estado', 11], ['Firmado por', 30], ['Fecha y hora de firma', 19], ['Firma', 22], ['Documento', 22]];
+            const cols = [['N°', 5], ['Trabajador', 40], ['Cédula', 13], ['Cargo', 30], ['N° nómina', 10], ['Período desde', 12], ['Período hasta', 12], ['Estado', 11], ['Firmado por', 36], ['Fecha y hora de firma', 20], ['Firma', 22], ['Documento', 20]];
+            // Renglones que necesita un texto en una columna de ese ancho (Arial 10 en MAYÚSCULAS ≈ 0,9 caracteres por unidad de ancho).
+            const renglones = (txt, ancho) => Math.max(1, Math.ceil(String(txt || '').length / (ancho * 0.9)));
+            // Cédula y N° de nómina como número (si son solo dígitos): así Excel no marca el triángulo verde de "número como texto".
+            const comoNumero = (v) => /^\d{1,15}$/.test(String(v ?? '').trim()) ? Number(String(v).trim()) : (v || '');
             const N = cols.length, ULT = String.fromCharCode(64 + N);
             ws.columns = cols.map(([, w]) => ({ width: w }));
             const poner = (fila, col, v, st = {}) => {
@@ -14645,24 +14649,26 @@
             lista.forEach((d, i) => {
                 const fila = 10 + i, firmado = d.estado === 'firmado';
                 const docTxt = d.archivo_partes ? `PDF en la app${d.archivo_paginas ? ` (${d.archivo_paginas} pág.)` : ''}` : (d.enlace_documento ? { text: 'Abrir enlace', hyperlink: sanitizeUrl(d.enlace_documento) } : '—');
-                const valores = [i + 1, d.trabajador || '—', d.trabajador_cedula || '', ((perfiles && perfiles.get(String(d.trabajador_cedula || '')))?.cargo || '').toString().toUpperCase(), d.nomina_numero || '',
+                const cargo = ((perfiles && perfiles.get(String(d.trabajador_cedula || '')))?.cargo || '').toString().toUpperCase();
+                const valores = [i + 1, d.trabajador || '—', comoNumero(d.trabajador_cedula), cargo, comoNumero(d.nomina_numero),
                     fechaExcel(d.periodo_inicio), fechaExcel(d.periodo_fin), firmado ? 'Firmado' : 'Pendiente', firmado ? (d.firmado_por || d.trabajador || '') : '', firmado ? fechaHoraPermiso(d.firmado_en) : '', '', docTxt];
                 valores.forEach((v, j) => poner(fila, j + 1, v, {
-                    border: CAJA, numFmt: (j === 5 || j === 6) ? 'dd/mm/yyyy' : undefined,
+                    border: CAJA, numFmt: (j === 5 || j === 6) ? 'dd/mm/yyyy' : (j === 2 || j === 4) && typeof v === 'number' ? '0' : undefined,
                     fill: i % 2 === 1 ? 'FFF7F9FC' : undefined,
                     font: j === 11 && typeof v === 'object' ? { color: { argb: 'FF0563C1' }, underline: true } : {},
-                    align: { vertical: 'middle', horizontal: [0, 2, 4, 5, 6, 7].includes(j) ? 'center' : 'left', wrapText: j === 1 || j === 8 }
+                    align: { vertical: 'middle', horizontal: [0, 2, 4, 5, 6, 7].includes(j) ? 'center' : 'left', wrapText: j === 1 || j === 3 || j === 8 }
                 }));
                 const est = ws.getCell(fila, 8);
                 est.fill = relleno(firmado ? C.ok : C.pend);
                 est.font = { name: 'Arial', size: 10, bold: true, color: { argb: firmado ? C.okTxt : C.pendTxt } };
+                const lineas = Math.max(renglones(valores[1], 40), renglones(cargo, 30), renglones(valores[8], 36));
                 const m = firmado && /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(String(d.firma || ''));
                 if (m) {
-                    ws.getRow(fila).height = 38;
+                    ws.getRow(fila).height = Math.max(38, 14 * lineas + 8);
                     const id = wb.addImage({ base64: m[2], extension: m[1].toLowerCase() === 'png' ? 'png' : 'jpeg' });
                     ws.addImage(id, { tl: { col: 10.1, row: fila - 1 + 0.08 }, ext: { width: 140, height: 44 }, editAs: 'oneCell' });
                 } else {
-                    ws.getRow(fila).height = 20;
+                    ws.getRow(fila).height = lineas > 1 ? 14 * lineas + 8 : 20;
                 }
             });
             ws.autoFilter = { from: { row: 9, column: 1 }, to: { row: 9 + Math.max(lista.length, 1), column: N } };
