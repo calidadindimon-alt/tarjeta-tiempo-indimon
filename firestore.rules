@@ -628,6 +628,17 @@ service cloud.firestore {
       allow delete: if esAdmin();
     }
 
+    // ARCHIVO del desprendible cuando RRHH lo sube con la carga masiva (un PDF con los de todos, partido por
+    // colaborador). Va en trozos de texto (base64) de máx. ~700 KB porque un documento admite 1 MB. Es la nómina
+    // de la persona: solo la abre Admin o el propio colaborador con su sesión (PIN). Nadie lo modifica después.
+    match /desprendibles_archivos/{id} {
+      allow get: if esAdmin() || esDuenoDe(resource.data.get('trabajador_cedula', null));
+      allow list: if esAdmin();
+      allow create: if esAdmin();
+      allow update: if false;
+      allow delete: if esAdmin();
+    }
+
     // -------------------------------------------------------------------------
     // INCAPACIDADES: el formulario para crearlas y el botón de borrar viven SOLO
     // en el panel Admin, así que crear/borrar exige esAdmin(). Pero la lectura
