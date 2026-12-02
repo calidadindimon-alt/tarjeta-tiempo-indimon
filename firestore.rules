@@ -178,7 +178,23 @@ service cloud.firestore {
     // Datos que solo pone Admin (o la sincronización de un permiso aprobado, que tiene su propia rama más abajo).
     function camposDeAdminSinCambio() {
       return sinCambio('entrada_temprana_autorizada') && sinCambio('permiso_id') && sinCambio('dias_vacaciones_permiso') &&
-             sinCambio('revision_aprobada_por') && sinCambio('revision_aprobada_en') && sinCambio('extras_supervisor');
+             sinCambio('revision_aprobada_por') && sinCambio('revision_aprobada_en') && sinCambio('extras_supervisor') &&
+             sinCambio('corregido_supervisor');
+    }
+    // SUPERVISOR CORRIGE EL HORARIO (dic-2026): en un día YA CERRADO de su obra y de los últimos 15 días, cambia solo la
+    // entrada, la salida y el almuerzo, más las horas que la app recalcula con eso. No cambia la obra, ni el estado (un
+    // día "por revisar" lo decide solo Admin), ni aprueba extras (si cambian, vuelven a "por aprobar"), y deja su firma.
+    function correccionSupervisorValida(fecha) {
+      let n = request.resource.data;
+      return fechaValida(fecha) && request.time < tsDeFecha(fecha) + duration.value(16, 'd') &&
+        resource.data.get('estado', null) == 'completado' && n.get('estado', null) == 'completado' &&
+        n.diff(resource.data).affectedKeys().hasOnly(['entrada', 'salida', 'almuerzo_inicio', 'almuerzo_fin', 'almuerzo_omitido',
+          'horas_ordinarias', 'horas_extras_diurnas', 'horas_extras_nocturnas', 'horas_recargo_nocturno', 'es_dominical_festivo',
+          'horas_dominicales', 'minutos_tarde', 'horas_descuento_tardanza', 'horas_permiso_turno', 'extras_estado', 'corregido_supervisor']) &&
+        n.get('corregido_supervisor', {}).get('uid', null) == request.auth.uid &&
+        (sinCambio('extras_estado') || n.get('extras_estado', null) == 'por_aprobar') &&
+        horasDiaCoherentes() && horasDentroDelTurno(n) && dominicalesCoherentes(n, fecha) &&
+        extrasCambiadasVuelvenAPorAprobar() && permisoTurnoSinCambioSiRrhhDecidio();
     }
     function permisoDelDiaSinCambio() {
       return sinCambio('tipo_permiso') && sinCambio('horas_permiso') && sinCambio('nota_permiso');
@@ -469,6 +485,8 @@ service cloud.firestore {
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['extras_supervisor']) &&
            request.resource.data.extras_supervisor.uid == request.auth.uid &&
            request.resource.data.extras_supervisor.estado in ['aprobada', 'no_autorizada']) ||
+          // Supervisor de esa obra: corrige el horario de un día cerrado reciente (ver correccionSupervisorValida).
+          (esSupervisorDeObra(resource.data.obra) && correccionSupervisorValida(fecha)) ||
           // "Entendido" en la decisión de RRHH sobre un permiso: solo ese campo, en cualquier día.
           (esColaboradorActivoAutenticado(cedula) &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['decisiones_vistas'])) ||
