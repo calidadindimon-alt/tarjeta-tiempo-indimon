@@ -1319,7 +1319,7 @@
                         <input type="number" min="1" id="input-radio-geocerca" class="border border-slate-300 rounded-lg p-2 text-xs bg-white w-20 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="500">
                         <button id="btn-save-config-permisos" class="btn-touch bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-xs font-bold">Guardar</button>
                     </div>
-                    <p class="text-[10px] text-slate-400 -mt-1">El radio de geocerca aplica a las obras que no tengan uno propio (se define al crear "+ Geocerca por Obra").</p>
+                    <p class="text-[10px] text-slate-400 -mt-1">El radio de geocerca aplica a las obras que no tengan uno propio. Para darle otro radio a una sola obra: "Horarios por Obra" → botón "Radio" de esa obra.</p>
                 </div>
                 </section>
 
@@ -3684,6 +3684,17 @@
         // la obra no tiene geocerca configurada o no hay GPS con el que comparar (en ninguno de los
         // dos casos se bloquea ni se penaliza el fichaje — no hay con qué evaluarlo). Si sí hay
         // ambos datos, devuelve { fuera: bool, distanciaM, radio }.
+        // Nombre con el que está guardada la geocerca de una obra (puede variar en mayúsculas/espacios).
+        function claveGeocercaObra(obra) {
+            const n = (obra || '').trim().toUpperCase();
+            return Object.keys(catalogosCache.geocercas_obra || {}).find(k => k.trim().toUpperCase() === n) || n;
+        }
+        // Radio que se usa en una obra: el suyo propio si Admin le puso uno, si no el general.
+        function radioGeocercaObra(obra) {
+            const g = getGeocercaObra(obra);
+            const propio = g && Number(g.radio_metros) > 0 ? Number(g.radio_metros) : null;
+            return { radio: propio || catalogosCache.radio_geocerca_metros || 500, propio: !!propio };
+        }
         function evaluarGeocerca(obra, loc) {
             const geo = getGeocercaObra(obra);
             if (!geo || !loc) return null;
@@ -6968,7 +6979,7 @@
                 (supPerfil.obras || []).slice().sort().forEach(obra => {
                     const g = getGeocercaObra(obra);
                     html += tarjeta(`<div class="flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><p class="font-bold text-slate-800 flex items-center gap-2"><i class="ph-fill ph-buildings text-blue-600"></i>${escapeHtml(obra)}</p>
-                        <p class="text-[11px] mt-0.5 ${g ? 'text-emerald-700' : 'text-amber-700'}">${g ? '✔ Tiene geocerca' : '⚠ Sin geocerca: no se revisa dónde marcan'}</p></div>
+                        <p class="text-[11px] mt-0.5 ${g ? 'text-emerald-700' : 'text-amber-700'}">${g ? `✔ Tiene geocerca · radio ${radioGeocercaObra(obra).radio} m` : '⚠ Sin geocerca: no se revisa dónde marcan'}</p></div>
                         <button type="button" class="btn-sup-geocerca btn-touch bg-blue-600 text-white px-3 py-2 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}"><i class="ph-bold ph-map-pin"></i> ${g ? 'Cambiar geocerca' : 'Poner geocerca aquí'}</button></div>`);
                 });
                 html += `<button type="button" id="btn-sup-crear-obra" class="btn-touch w-full bg-white border-2 border-dashed border-blue-300 text-blue-700 font-bold py-3 rounded-xl text-sm"><i class="ph-bold ph-plus"></i> Crear obra nueva</button>
@@ -7022,11 +7033,14 @@
                     const exactitud = Math.round(pos.coords.accuracy || 0);
                     const guardar = async () => {
                         try {
-                            await updateDoc(doc(db, 'catalogos', 'listas'), { [`geocercas_obra.${obra}`]: { lat: pos.coords.latitude, lng: pos.coords.longitude } });
+                            const previo = getGeocercaObra(obra);
+                            const nuevo = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+                            if (previo && Number(previo.radio_metros) > 0) nuevo.radio_metros = Number(previo.radio_metros); // el radio lo pone Admin: se conserva
+                            await updateDoc(doc(db, 'catalogos', 'listas'), { [`geocercas_obra.${obra}`]: nuevo });
                             await cargarCatalogos();
                             registrarAuditoria('Geocerca de obra (supervisor)', `${obra}: ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)} (±${exactitud} m) por ${supPerfil?.nombre || ''}`);
                             renderSupervisor();
-                            UI.showAlert('Geocerca guardada', `Listo. Si alguien marca a más de ${catalogosCache.radio_geocerca_metros || 500} m de aquí, el día de "${obra}" queda para revisión.`, 'success');
+                            UI.showAlert('Geocerca guardada', `Listo. Si alguien marca a más de ${radioGeocercaObra(obra).radio} m de aquí, el día de "${obra}" queda para revisión.`, 'success');
                         } catch (e) {
                             console.error(e);
                             UI.showAlert('Error', 'No se pudo guardar la geocerca.', 'error');
@@ -7456,9 +7470,11 @@
                     : resumenJornadaObra(jornada) + (origen === 'entrada' ? ' (salida calculada)' : '');
                 return `<div class="border ${aviso ? 'border-amber-300 bg-amber-50' : 'border-slate-200'} rounded-xl p-3 flex flex-col gap-2">
                     <div class="min-w-0"><p class="text-sm font-bold text-slate-800">${escapeHtml(obra)}</p>
-                    <p class="text-[11px] ${aviso ? 'text-amber-800' : 'text-slate-500'}">${escapeHtml(detalle)}${fueraCatalogo ? ' · ya no está en el catálogo' : ''}</p></div>
+                    <p class="text-[11px] ${aviso ? 'text-amber-800' : 'text-slate-500'}">${escapeHtml(detalle)}${fueraCatalogo ? ' · ya no está en el catálogo' : ''}</p>
+                    <p class="text-[11px] text-slate-500">${(() => { if (!getGeocercaObra(obra)) return '📍 Sin geocerca'; const r = radioGeocercaObra(obra); return `📍 Geocerca: radio <b>${r.radio} m</b> ${r.propio ? '(propio de esta obra)' : '(el general)'}`; })()}</p></div>
                     <div class="flex flex-wrap gap-1">
                         <button type="button" class="btn-editar-horario-obra btn-touch ${aviso ? 'bg-amber-500 hover:bg-amber-600 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'} px-3 py-2 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}">${aviso ? 'Configurar' : 'Horario'}</button>
+                        ${getGeocercaObra(obra) ? `<button type="button" class="btn-radio-obra btn-touch bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}">Radio</button>` : ''}
                         <button type="button" class="btn-renombrar-obra btn-touch bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}">Renombrar</button>
                         ${fueraCatalogo
                             ? `<button type="button" class="btn-restaurar-obra btn-touch bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-3 py-2 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}">Volver a la lista</button>`
@@ -7472,6 +7488,7 @@
             cont.innerHTML = html || '<p class="text-sm text-slate-500">No hay obras en el catálogo. Agrégalas con "+ Obra".</p>';
             cont.querySelectorAll('.btn-editar-horario-obra').forEach(btn => btn.addEventListener('click', () => mostrarFormHorarioObra(btn.dataset.obra)));
             cont.querySelectorAll('.btn-renombrar-obra').forEach(btn => btn.addEventListener('click', () => renombrarObra(btn.dataset.obra)));
+            cont.querySelectorAll('.btn-radio-obra').forEach(btn => btn.addEventListener('click', () => cambiarRadioObra(btn.dataset.obra)));
             cont.querySelectorAll('.btn-quitar-obra').forEach(btn => btn.addEventListener('click', () => quitarObra(btn.dataset.obra)));
             cont.querySelectorAll('.btn-restaurar-obra').forEach(btn => btn.addEventListener('click', () => restaurarObra(btn.dataset.obra)));
         }
@@ -7498,6 +7515,27 @@
             }));
             return encontrados;
         }
+        // Radio propio de una obra (solo Admin). Vacío = vuelve a usar el radio general.
+        async function cambiarRadioObra(obra) {
+            const general = catalogosCache.radio_geocerca_metros || 500;
+            const actual = radioGeocercaObra(obra);
+            const txt = await UI.showPrompt('Radio de la geocerca', `${obra}: hasta cuántos metros del punto de la obra se puede marcar sin que el día quede para revisión. Déjalo vacío para usar el radio general (${general} m).`, `${general}`, { valorInicial: actual.propio ? String(actual.radio) : '' });
+            if (txt === null || txt === undefined) return;
+            const limpio = String(txt).trim();
+            const radio = limpio === '' ? null : Math.round(Number(limpio.replace(',', '.')));
+            if (radio !== null && !(radio >= 10 && radio <= 5000)) return UI.showAlert('Radio no válido', 'Escribe un número de metros entre 10 y 5000, o déjalo vacío para usar el general.', 'error');
+            try {
+                await updateDoc(doc(db, 'catalogos', 'listas'), { [`geocercas_obra.${claveGeocercaObra(obra)}.radio_metros`]: radio === null ? deleteField() : radio });
+                await cargarCatalogos();
+                registrarAuditoria('Radio de geocerca por obra', `${obra}: ${radio === null ? `usa el general (${general} m)` : `${radio} m`}`);
+                mostrarListaHorariosObra();
+                UI.showAlert('Radio guardado', radio === null ? `"${obra}" usa el radio general (${general} m).` : `"${obra}" ahora permite marcar hasta ${radio} m del punto de la obra. Las demás obras siguen con ${general} m.`, 'success');
+            } catch (e) {
+                console.error(e);
+                UI.showAlert('Error', 'No se pudo guardar el radio.', 'error');
+            }
+        }
+
         async function renombrarObra(viejo) {
             const nuevo = ((await UI.showPrompt('Renombrar obra', `Nombre nuevo para "${viejo}". Se mueven su horario, su geocerca y los registros ya marcados.`, 'Nombre nuevo de la obra', { valorInicial: viejo })) || '').trim().toUpperCase();
             if (!nuevo || mismaObra(nuevo, viejo)) return;
@@ -7740,11 +7778,14 @@
             // geocerca por defecto". evaluarGeocerca() igual sabe leer un radio_metros propio por obra si
             // algún día se necesita para un caso puntual (ej. editando el documento directo en Firestore).
             try {
+                const previo = getGeocercaObra(obra);
+                const nuevo = { lat, lng };
+                if (previo && Number(previo.radio_metros) > 0) nuevo.radio_metros = Number(previo.radio_metros);
                 await updateDoc(doc(db, 'catalogos', 'listas'), {
-                    [`geocercas_obra.${obra.trim().toUpperCase()}`]: { lat, lng }
+                    [`geocercas_obra.${obra.trim().toUpperCase()}`]: nuevo
                 });
                 await cargarCatalogos();
-                UI.showAlert("Guardado", `Geocerca configurada para "${obra.trim().toUpperCase()}" (radio ${catalogosCache.radio_geocerca_metros || 500}m). Los fichajes a más distancia quedarán marcados para revisión.`, "success");
+                UI.showAlert("Guardado", `Geocerca configurada para "${obra.trim().toUpperCase()}" (radio ${radioGeocercaObra(obra).radio}m). Los fichajes a más distancia quedarán marcados para revisión.`, "success");
             } catch (e) {
                 console.error(e);
                 UI.showAlert("Error", "No se pudo guardar la geocerca.", "error");
