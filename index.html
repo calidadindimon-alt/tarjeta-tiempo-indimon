@@ -3703,8 +3703,17 @@
             // que una oficina pequeña); si esa obra no tiene uno propio, se usa el radio global de
             // catalogosCache.radio_geocerca_metros como respaldo (500m por defecto).
             const radio = geo.radio_metros || catalogosCache.radio_geocerca_metros || 500;
-            return { fuera: distanciaM > radio, distanciaM, radio };
+            // MARGEN DEL GPS (dic-2026): cada lectura trae su margen de error (exactitud_m). Si la persona sale un poco
+            // afuera pero el círculo de error de su GPS alcanza la geocerca, se da por buena — se acepta hasta
+            // MARGEN_GPS_MAX_M de margen, para que un GPS muy malo (o forzado a "aproximado") no abra la geocerca.
+            const exactitudM = Number(loc.exactitud_m) > 0 ? Math.round(Number(loc.exactitud_m)) : null;
+            const margen = exactitudM ? Math.min(exactitudM, MARGEN_GPS_MAX_M) : 0;
+            const fuera = distanciaM - margen > radio;
+            return { fuera, distanciaM, radio, exactitudM, conMargenGps: !fuera && distanciaM > radio, impreciso: !!exactitudM && exactitudM > MARGEN_GPS_MAX_M };
         }
+        const MARGEN_GPS_MAX_M = 50;
+        // "300m de la obra, GPS impreciso ±400m" para la nota de revisión.
+        const textoDistanciaGeocerca = (m, exactitud) => `${m}m de la obra${exactitud > MARGEN_GPS_MAX_M ? `, GPS impreciso ±${exactitud}m` : exactitud ? `, GPS ±${exactitud}m` : ''}`;
 
         // Esta función es la que dispara la alerta de tardanza EN VIVO por correo (enviarAlertaTardanza)
         // y alimenta el contador de "tardanzas repetidas del mes" (verificarTardanzasRepetidasMes, que
@@ -5673,6 +5682,7 @@
                     if (geocercaEntrada) {
                         data.geocerca_entrada_excedida = geocercaEntrada.fuera;
                         data.distancia_geocerca_entrada_m = geocercaEntrada.distanciaM;
+                        if (geocercaEntrada.conMargenGps) data.geocerca_entrada_margen_gps = true;
                     }
                     // Revisa si la semana anterior (si hoy es lunes) no alcanzó las 42h reglamentarias.
                     verificarCumplimientoSemanal(currentUserId, currentUserProfile.nombre, tStr);
@@ -5774,15 +5784,18 @@
                         if (fueraEntrada || fueraSalida) {
                             data.estado = 'requiere_revision_admin';
                             const partes = [];
-                            if (fueraEntrada) partes.push(`entrada a ${data.distancia_geocerca_entrada_m}m de la obra`);
-                            if (fueraSalida) partes.push(`salida a ${geocercaSalida.distanciaM}m de la obra`);
-                            const radioAviso = (geocercaSalida || {}).radio || catalogosCache.radio_geocerca_metros || 500;
-                            const notaGeocerca = `Fuera de la geocerca (${partes.join('; ')}). Radio permitido: ${radioAviso}m. Las horas sí se calcularon normalmente — verifica que el fichaje sea real antes de liquidar.`;
+                            const excEntrada = Number(data.loc_entrada?.exactitud_m) || null;
+                            if (fueraEntrada) partes.push(`entrada a ${textoDistanciaGeocerca(data.distancia_geocerca_entrada_m, excEntrada)}`);
+                            if (fueraSalida) partes.push(`salida a ${textoDistanciaGeocerca(geocercaSalida.distanciaM, geocercaSalida.exactitudM)}`);
+                            const radioAviso = (geocercaSalida || {}).radio || radioGeocercaObra(data.obra).radio;
+                            const imprecisoGps = (fueraSalida && geocercaSalida.impreciso) || (fueraEntrada && excEntrada > MARGEN_GPS_MAX_M);
+                            const notaGeocerca = `Fuera de la geocerca (${partes.join('; ')}). Radio permitido: ${radioAviso}m (+ hasta ${MARGEN_GPS_MAX_M}m por el margen del GPS).${imprecisoGps ? ' El GPS del celular estaba impreciso: puede que sí estuviera en la obra.' : ''} Las horas sí se calcularon normalmente — verifica que el fichaje sea real antes de liquidar.`;
                             data.nota_revision = data.nota_revision ? `${data.nota_revision} | ${notaGeocerca}` : notaGeocerca;
-                            avisoFueraGeocerca = { obra: data.obra, salidaM: fueraSalida ? geocercaSalida.distanciaM : null, entradaM: fueraEntrada ? data.distancia_geocerca_entrada_m : null };
+                            avisoFueraGeocerca = { obra: data.obra, salidaM: fueraSalida ? geocercaSalida.distanciaM : null, entradaM: fueraEntrada ? data.distancia_geocerca_entrada_m : null, impreciso: imprecisoGps };
                         } else {
                             data.estado = 'completado';
                         }
+                        if (geocercaSalida && geocercaSalida.conMargenGps) data.geocerca_salida_margen_gps = true;
                     }
                 }
 
@@ -5837,7 +5850,9 @@
                         const donde = g.salidaM != null
                             ? `Marcaste la salida a ${distanciaLegible(g.salidaM)} de ${g.obra || 'la obra'}`
                             : `Marcaste la entrada a ${distanciaLegible(g.entradaM)} de ${g.obra || 'la obra'}`;
-                        UI.showAlert("📍 Marcaste lejos de la obra", `${donde}. Tu día quedó para revisión de Admin: tus horas ya se calcularon y se pagan cuando Admin lo apruebe.\n\nLa próxima vez marca la entrada y la salida en la obra, antes de irte. Cerrando sesión...`, "info");
+                        UI.showAlert(g.impreciso ? "📍 Tu GPS estaba impreciso" : "📍 Marcaste lejos de la obra", g.impreciso
+                            ? `${donde}, pero tu celular dio una ubicación poco precisa. Tu día quedó para revisión de Admin: tus horas ya se calcularon y se pagan cuando Admin lo apruebe.\n\nPara que no vuelva a pasar: en Ajustes del celular › Ubicación, activa "Precisión de la ubicación de Google", deja el Wi-Fi encendido, y en el permiso de ubicación de Chrome activa "Usar ubicación precisa". Marca a cielo abierto. Cerrando sesión...`
+                            : `${donde}. Tu día quedó para revisión de Admin: tus horas ya se calcularon y se pagan cuando Admin lo apruebe.\n\nLa próxima vez marca la entrada y la salida en la obra, antes de irte. Cerrando sesión...`, "info");
                     } else if (data.estado === 'requiere_revision_admin') {
                         UI.showAlert("Jornada Finalizada", "Este turno quedó marcado para revisión de Admin (quedó abierto demasiado tiempo), así que tus horas NO se calcularon automáticamente — Admin las revisará y corregirá. Tu hora de salida ya quedó guardada. Cerrando sesión...", "info");
                     } else {
@@ -9609,7 +9624,7 @@
                     const ext = (r.horas_extras_diurnas || 0) + (r.horas_extras_nocturnas || 0);
                     const horas = aprobable ? ` · ${textoHorasCorto(r.horas_ordinarias || 0)} ord${ext ? ` + ${textoHorasCorto(ext)} extra` : ''}` : '';
                     return `<div class="border border-slate-200 rounded-xl p-3">
-                        <p class="text-sm font-bold text-slate-800">${escapeHtml(r.empleado_nombre || cedula)} <span class="text-[10px] font-bold bg-amber-100 text-amber-800 rounded-full px-2 py-0.5 ml-1">${escapeHtml(r.fecha || r.id)}</span> <span class="ad-chip ${ETIQUETA_REVISION[cat][1]}">${ETIQUETA_REVISION[cat][0]}</span></p>
+                        <p class="text-sm font-bold text-slate-800">${escapeHtml(r.empleado_nombre || cedula)} <span class="text-[10px] font-bold bg-amber-100 text-amber-800 rounded-full px-2 py-0.5 ml-1">${escapeHtml(r.fecha || r.id)}</span> <span class="ad-chip ${ETIQUETA_REVISION[cat][1]}">${ETIQUETA_REVISION[cat][0]}</span>${cat === 'geocerca' && /GPS impreciso/.test(r.nota_revision || '') ? ' <span class="ad-chip ambar">GPS impreciso</span>' : ''}</p>
                         <p class="text-[11px] text-slate-600">entrada ${escapeHtml(r.entrada || '—')} · salida ${escapeHtml(r.salida || '—')}${horas}</p>
                         <p class="text-[11px] text-slate-500 mt-1">${escapeHtml(r.nota_revision || '')}</p>
                         <div class="flex gap-2 mt-2">
