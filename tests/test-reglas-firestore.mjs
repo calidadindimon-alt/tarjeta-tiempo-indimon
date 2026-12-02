@@ -228,6 +228,28 @@ await caso(S, 'NO se asigna otra obra', NO, () => updateDoc(doc(sup, 'supervisor
 await caso(S, 'NO se crea como supervisor', NO, () => setDoc(doc(intruso, 'supervisores/uX'), { nombre: 'X', obras: ['BODEGA'], activo: true }));
 await caso(S, 'sí consulta los registros de SU obra (collectionGroup por obra)', SI, () => getDocs(query(collectionGroup(sup, 'registros'), where('obra', '==', 'BODEGA'))));
 await caso(S, 'NO consulta los registros de otra obra', NO, () => getDocs(query(collectionGroup(sup, 'registros'), where('obra', '==', 'PLANTA NORTE'))));
+// Corregir el horario (dic-2026): días cerrados de SU obra, de los últimos 15 días, solo horas.
+const HACE3 = diaColombia(-3), HACE20 = diaColombia(-20);
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  const base = (obra, estado = 'completado') => ({ fecha: HACE3, obra, estado, entrada: '07:30', salida: '17:00', almuerzo_inicio: '12:30', almuerzo_fin: '13:30', horas_ordinarias: 8.5, horas_extras_diurnas: 0, horas_extras_nocturnas: 0, horas_recargo_nocturno: 0, horas_dominicales: 0, es_dominical_festivo: false });
+  await setDoc(doc(db, `empleados/111/registros/${HACE3}`), base('BODEGA'));
+  await setDoc(doc(db, `empleados/333/registros/${HACE3}`), base('BODEGA', 'requiere_revision_admin'));
+  await setDoc(doc(db, `empleados/222/registros/${HACE3}`), base('PLANTA NORTE'));
+  await setDoc(doc(db, `empleados/111/registros/${HACE20}`), { ...base('BODEGA'), fecha: HACE20 });
+});
+const corr = (uid = 'sup1', extra = {}) => ({ entrada: '07:00', salida: '17:00', horas_ordinarias: 9, horas_extras_diurnas: 0, corregido_supervisor: { uid, nombre: 'SUPER UNO', en: '2026-12-02T10:00:00Z', antes: '07:30–17:00' }, ...extra });
+await caso(S, 'sí corrige el horario de un día cerrado reciente de su obra', SI, () => updateDoc(doc(sup, `empleados/111/registros/${HACE3}`), corr()));
+await caso(S, 'sí corrige y las extras quedan por aprobar', SI, () => updateDoc(doc(sup, `empleados/111/registros/${HACE3}`), corr('sup1', { salida: '18:00', horas_extras_diurnas: 1, extras_estado: 'por_aprobar' })));
+await caso(S, 'NO aprueba extras al corregir', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE3}`), corr('sup1', { salida: '19:00', horas_extras_diurnas: 2, extras_estado: 'aprobada' })));
+await caso(S, 'NO cambia la obra del día', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE3}`), corr('sup1', { obra: 'PLANTA NORTE' })));
+await caso(S, 'NO aprueba un día por revisar (cambiarlo a completado)', NO, () => updateDoc(doc(sup, `empleados/333/registros/${HACE3}`), corr('sup1', { estado: 'completado', nota_revision: null })));
+await caso(S, 'NO corrige un día por revisar aunque no cambie el estado', NO, () => updateDoc(doc(sup, `empleados/333/registros/${HACE3}`), corr()));
+await caso(S, 'NO corrige un día de hace 20 días', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE20}`), corr()));
+await caso(S, 'NO corrige un día de otra obra', NO, () => updateDoc(doc(sup, `empleados/222/registros/${HACE3}`), corr()));
+await caso(S, 'NO firma la corrección con el nombre de otro', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE3}`), corr('otro')));
+await caso(S, 'NO pone más horas que las del turno', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE3}`), corr('sup1', { horas_ordinarias: 14 })));
+await caso(S, 'desactivado: NO corrige', NO, () => updateDoc(doc(supOff, `empleados/111/registros/${HACE3}`), corr('sup2')));
 await caso(S, 'NO consulta los registros de todos', NO, () => getDocs(collectionGroup(sup, 'registros')));
 await caso(S, 'sí abre un día de su obra', SI, () => getDoc(doc(sup, 'empleados/111/registros/2026-10-21')));
 await caso(S, 'NO abre un día de otra obra', NO, () => getDoc(doc(sup, 'empleados/222/registros/2026-10-21')));
