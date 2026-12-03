@@ -15,7 +15,10 @@ export function extraerDescansoInferido(fuente) {
     hastaPuntoYComa(fuente, 'const HORARIO_PACTADO_HORAS = {'),
     bloqueBalanceado(fuente, 'function metaSemanalOrdinaria(fechaStr, fechasConTrabajo) {'),
     bloqueBalanceado(fuente, 'function horasTrabajadasRegistro(r) {'),
-    bloqueBalanceado(fuente, 'function etiquetaDescansoRemunerado(fecha, registrosSemana, segundaPersona) {'),
+    bloqueBalanceado(fuente, 'function etiquetaDescansoRemunerado(fecha, registrosSemana, segundaPersona, conIncapacidad = false) {'),
+    bloqueBalanceado(fuente, 'function diasDeIncapacidadEnRango(inc, desde, hasta) {'),
+    bloqueBalanceado(fuente, 'function fechasIncapacidadDelMes(incapacidades, mesStr) {'),
+    bloqueBalanceado(fuente, 'function semanaConIncapacidad(fecha, fechasIncap) {'),
     bloqueBalanceado(fuente, 'function esAusenciaInjustificada(tipoPermiso) {'),
     bloqueBalanceado(fuente, 'function diasADescontarPorSemana(registrosSemana) {'),
     bloqueBalanceado(fuente, 'function esFinDeSemanaOFestivo(fecha) {'),
@@ -27,7 +30,7 @@ export function extraerDescansoInferido(fuente) {
     '"use strict";',
     'let catalogosCache = { horarios_obra: {}, festivos: [] };',
     ...piezas,
-    'module.exports = { esDiaDescansoInferido, metaSemanalOrdinaria, etiquetaDescansoRemunerado, motivoAvisoSemanal, diasADescontarPorSemana, setCatalogosCache: (c) => { catalogosCache = c; } };',
+    'module.exports = { esDiaDescansoInferido, metaSemanalOrdinaria, etiquetaDescansoRemunerado, fechasIncapacidadDelMes, semanaConIncapacidad, motivoAvisoSemanal, diasADescontarPorSemana, setCatalogosCache: (c) => { catalogosCache = c; } };',
   ].join('\n\n');
 
   return cuerpo;

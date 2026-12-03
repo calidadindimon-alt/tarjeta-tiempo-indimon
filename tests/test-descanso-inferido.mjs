@@ -17,7 +17,7 @@ const fuente = leerFuente(RUTA_INDEX);
 fs.writeFileSync(RUTA_EXTRAIDO, extraerDescansoInferido(fuente));
 const require = createRequire(import.meta.url);
 delete require.cache[RUTA_EXTRAIDO];
-const { esDiaDescansoInferido, diasADescontarPorSemana, metaSemanalOrdinaria, etiquetaDescansoRemunerado, motivoAvisoSemanal } = require('./_extraido-descanso.cjs');
+const { esDiaDescansoInferido, diasADescontarPorSemana, metaSemanalOrdinaria, etiquetaDescansoRemunerado, motivoAvisoSemanal, fechasIncapacidadDelMes, semanaConIncapacidad } = require('./_extraido-descanso.cjs');
 
 const results = [];
 // Semana lunes 2026-06-01 a domingo 2026-06-07 (verificada). Sábado = 2026-06-06. horasPorDia[i] = registro del día i (lun=0).
@@ -110,6 +110,24 @@ const semanaCali = ['2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08', '202
 ig('24. Cali: sábado 10/oct sin registro -> Descanso remunerado', esDiaDescansoInferido('2026-10-10', semanaCali, '2026-09-01'), true);
 ig('25. Cali: domingo 11/oct sin registro -> Descanso remunerado', esDiaDescansoInferido('2026-10-11', semanaCali, '2026-09-01'), true);
 ig('26. Cali: lunes festivo 12/oct, semana aún sin registros -> Festivo remunerado de inmediato', esDiaDescansoInferido('2026-10-12', [], '2026-09-01'), true);
+
+// Incapacidad (dic-2026, regla de INDIMON): los días de incapacidad cuentan como días justificados de la semana. Caso real:
+// lunes 9-nov trabajado, incapacidad del 10 al 13 (mar-vie) -> sábado 14 y domingo 15 son descanso remunerado. Solo una
+// ausencia injustificada hace perder el descanso.
+{
+  const incap = [{ fecha_inicio: '2026-11-10', fecha_fin: '2026-11-10' }, { fecha_inicio: '2026-11-11', fecha_fin: '2026-11-13' }];
+  const fI = fechasIncapacidadDelMes(incap, '2026-11');
+  const semana = [{ fecha: '2026-11-09', horas_ordinarias: 8.53 }];
+  const chk = (nombre, cond) => { results.push({ nombre, ok: !!cond }); console.log(`${cond ? '✅ PASS' : '❌ FAIL'} — ${nombre}`); };
+  chk('I1. Incapacidad: las fechas 10 al 13 de noviembre quedan como días justificados', ['2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13'].every(f => fI.has(f)) && !fI.has('2026-11-14'));
+  chk('I2. Lunes trabajado + incapacidad mar-vie -> sábado 14 es descanso remunerado', esDiaDescansoInferido('2026-11-14', semana, undefined, fI) === true);
+  chk('I3. ... y el domingo 15 también', esDiaDescansoInferido('2026-11-15', semana, undefined, fI) === true);
+  chk('I4. Sin contar la incapacidad (antes), el sábado NO era descanso', esDiaDescansoInferido('2026-11-14', semana, undefined, new Set()) === false);
+  chk('I5. La etiqueta dice "semana cumplida (con incapacidad, que es justa causa)"', semanaConIncapacidad('2026-11-14', fI) && etiquetaDescansoRemunerado('2026-11-14', semana, false, true) === 'Descanso remunerado — semana cumplida (con incapacidad, que es justa causa)');
+  const conFalta = [{ fecha: '2026-11-09', tipo_permiso: 'Ausencia injustificada', horas_ordinarias: 0 }];
+  chk('I6. Lunes con ausencia injustificada + incapacidad mar-vie -> el sábado NO es descanso (la falta sí lo hace perder)', diasADescontarPorSemana(conFalta) > 0 && esDiaDescansoInferido('2026-11-14', conFalta, undefined, fI) === false);
+  chk('I7. Incapacidad del mes anterior que cae en la primera semana del mes también cuenta', fechasIncapacidadDelMes([{ fecha_inicio: '2026-10-30', fecha_fin: '2026-10-30' }], '2026-11').has('2026-10-30'));
+}
 
 console.log('\n========== RESUMEN ==========');
 const fails = results.filter((r) => !r.ok);
