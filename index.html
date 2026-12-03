@@ -7425,7 +7425,7 @@
                 document.getElementById('input-probabilidad-selfie').value = catalogosCache.probabilidad_selfie_pct ?? 33;
                 document.getElementById('input-radio-geocerca').value = catalogosCache.radio_geocerca_metros ?? 500;
                 renderGestionColaboradores();
-                renderGestionIncapacidades();
+                escucharIncapacidadesAdmin();
                 startAdminTableListener();
                 tareasDeAdmin();
             } catch (e) {
@@ -7438,6 +7438,8 @@
 
         document.getElementById('btn-admin-logout').addEventListener('click', async () => {
             if (unsubAdminTable) { unsubAdminTable(); unsubAdminTable = null; }
+            if (unsubIncapacidadesAdmin) { unsubIncapacidadesAdmin(); unsubIncapacidadesAdmin = null; }
+            incapacidadesAdminCache = [];
             detenerPendientesAdmin();
             asegurarFuenteConsolidado('', '');
             await signOut(auth).catch(e => console.warn('Admin logout fallido:', e));
@@ -8406,6 +8408,21 @@
 
         // ===================================== Incapacidades =====================================
         let incapacidadesAdminCache = [];
+        let unsubIncapacidadesAdmin = null;
+        // En vivo (dic-2026): si cualquier Admin registra o borra una incapacidad, se actualizan la lista de Incapacidades
+        // y los días de incapacidad del Consolidado, sin recargar. Antes la lista se leía una vez al entrar y la tabla
+        // podía pintarse antes de que llegara, quedando sin esos días hasta cambiar un filtro.
+        function escucharIncapacidadesAdmin() {
+            if (unsubIncapacidadesAdmin) unsubIncapacidadesAdmin();
+            unsubIncapacidadesAdmin = onSnapshot(collection(db, 'incapacidades'), (snap) => {
+                incapacidadesAdminCache = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.fecha_inicio || '').localeCompare(a.fecha_inicio || ''));
+                pintarListaIncapacidadesAdmin();
+                aplicarFiltrosYRenderizar();
+            }, (err) => {
+                console.error('No se pudo escuchar la lista de incapacidades:', err);
+                renderGestionIncapacidades(); // al menos una lectura normal
+            });
+        }
 
         document.getElementById('btn-mostrar-form-incapacidad').addEventListener('click', () => {
             document.getElementById('form-agregar-incapacidad').classList.toggle('hidden');
@@ -8459,7 +8476,6 @@
                 document.getElementById('form-agregar-incapacidad').classList.remove('grid');
 
                 await renderGestionIncapacidades();
-                aplicarFiltrosYRenderizar(); // el Consolidado muestra los días de la incapacidad recién registrada
                 registrarAuditoria('Registrar incapacidad', `${nombre}: ${fechaInicio} a ${fechaFin} (${tipo})`);
                 UI.showAlert("Guardado", `Incapacidad de ${nombre} registrada. Se verá reflejada en su "Mi Tarjeta".`, "success");
             } catch (e) {
@@ -8550,7 +8566,6 @@
                         try {
                             await deleteDoc(doc(db, 'incapacidades', btn.dataset.id));
                             await renderGestionIncapacidades();
-                            aplicarFiltrosYRenderizar();
                             registrarAuditoria('Eliminar incapacidad', btn.dataset.trabajador);
                             UI.showAlert("Eliminado", "Registro de incapacidad eliminado.", "success");
                         } catch (err) {
