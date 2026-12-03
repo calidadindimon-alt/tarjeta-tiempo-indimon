@@ -50,6 +50,7 @@ const codigo = [
   bloque('function estadoExtras('), bloque('function extrasPagables('),
   bloque('function claveHorarioDia('), bloque('function getHorarioDiaObra('), bloque('function getHoraEsperadaObra('), bloque('function getJornadaObra('), bloque('function horasPactadasJornadaObra('),
   bloque('function fechaSiguiente('),
+  bloque('function semanaConMetaFestivo35('),
   bloque('function calcularJornadaDiaria('),
   bloque('const ESTADO_LEGIBLE_EXCEL = {') + ';', bloque('const ESTADO_EXTRAS_LEGIBLE = {') + ';',
   bloque('function construirFilasDetalleHoras('),

@@ -3507,6 +3507,22 @@
         }
         // Para la meta semanal de 42 h: lo trabajado más el permiso pagado de las salidas a cita o permiso dentro del
         // turno (horas_permiso_turno, ver calcularJornadaDiaria). Así una cita no dispara el aviso de "semana incompleta".
+        // Semana con UN festivo entre semana desde FECHA_INICIO_META_FESTIVO_35 (meta 35 h). Decisión de INDIMON
+        // (dic-2026): en esas semanas lo trabajado después del horario de la obra cuenta como ORDINARIO hasta
+        // completar las 35 h (máx. 9 h ordinarias al día); solo lo que pase de ahí es extra. Así quien sale, por
+        // ejemplo, a las 17:00 un viernes de obra con salida 16:30 no genera 0,5 h extra en la semana del festivo.
+        function semanaConMetaFestivo35(fechaStr) {
+            if (!fechaStr) return false;
+            const [lunes] = getRangoSemana(fechaStr);
+            const [y, m, d] = lunes.split('-').map(Number);
+            const festivos = [];
+            for (let i = 0; i < 5; i++) {
+                const f = new Date(y, m - 1, d + i).toLocaleDateString('en-CA');
+                if (esDiaFestivo(f)) festivos.push(f);
+            }
+            return festivos.length === 1 && festivos[0] >= FECHA_INICIO_META_FESTIVO_35;
+        }
+
         function horasParaMetaSemana(r) {
             return horasTrabajadasRegistro(r) + (r.horas_permiso_turno || 0);
         }
@@ -4264,6 +4280,12 @@
                 ordAntesDeTardanza = sobrante > 0 && sobrante * 60 < TOLERANCIA_SALIDA_MIN
                     ? dentroDelHorario
                     : Math.min(ventanaPactada.horasPactadas, dentroDelHorario);
+                // Semana con un festivo (desde dic-2026, ver semanaConMetaFestivo35): lo de después del horario es
+                // ordinario hasta completar la meta de 35 h de la semana (topeOrdinarioDia = meta − lo ya acumulado).
+                if (!esSabadoPactado && semanaConMetaFestivo35(reg.fecha)) {
+                    const topeSemana = Math.max(0, Math.min(LEY.JORNADA_ORDINARIA_DIARIA_MAXIMA, topeOrdinarioDia));
+                    ordAntesDeTardanza = Math.max(ordAntesDeTardanza, Math.min(topeSemana, efectivas));
+                }
             } else if (diaSemana === 6 && !hoyEsDomFest) {
                 ordAntesDeTardanza = 0; // sábado: fuera del horario pactado, todo es extra
             } else {
