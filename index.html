@@ -6845,6 +6845,9 @@
         let supError = '';
         // Consolidado del mes de las obras del supervisor (se lee al abrir la pestaña o al cambiar de mes).
         let supCons = { mes: '', cargando: false, rows: [], error: '', persona: '' };
+        // Incapacidades (copia sin datos de salud: nombre, cédula y fechas) de la gente que trabaja en sus obras.
+        let supIncap = [];
+        const cedulasDelSupervisor = () => new Set([...supRegs.values()].flat().concat(supCons.rows).map(r => r.ref.parent.parent.id));
         async function cargarConsolidadoSupervisor(mes) {
             supCons = { mes, cargando: true, rows: [], error: '', persona: supCons.persona || '' };
             renderSupervisor();
@@ -6916,11 +6919,15 @@
 
         function detenerSupervisor() {
             supUnsubs.forEach(u => { try { u(); } catch (_) { /* ya cerrado */ } });
-            supUnsubs = []; supRegs.clear(); supPerfil = null; supError = '';
+            supUnsubs = []; supRegs.clear(); supPerfil = null; supError = ''; supIncap = [];
         }
 
         function escucharObrasSupervisor() {
-            supUnsubs.forEach(u => u()); supUnsubs = []; supRegs.clear(); supError = '';
+            supUnsubs.forEach(u => u()); supUnsubs = []; supRegs.clear(); supError = ''; supIncap = [];
+            supUnsubs.push(onSnapshot(collection(db, 'incapacidades_publicas'), snap => {
+                supIncap = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                renderSupervisor();
+            }, err => console.warn('Supervisor: no se pudieron leer las incapacidades (¿reglas publicadas?)', err)));
             const desde = new Date(getTodayStr() + 'T12:00:00'); desde.setDate(desde.getDate() - 45);
             const desdeStr = `${desde.getFullYear()}-${String(desde.getMonth() + 1).padStart(2, '0')}-${String(desde.getDate()).padStart(2, '0')}`;
             (supPerfil?.obras || []).forEach(obra => {
@@ -7003,6 +7010,12 @@
                 });
             } else if (supVista === 'hoy') {
                 html += `<p class="text-xs text-slate-500 px-1">Quién marcó hoy en tus obras.</p>`;
+                const mias = cedulasDelSupervisor();
+                const incapHoy = supIncap.filter(i => mias.has(i.trabajador_cedula) && i.fecha_inicio <= hoy && hoy <= i.fecha_fin)
+                    .sort((a, b) => (a.trabajador || '').localeCompare(b.trabajador || ''));
+                if (incapHoy.length) html += `<div class="bg-rose-50 border border-rose-200 rounded-2xl p-4"><p class="font-bold text-rose-800 mb-1 flex items-center gap-2"><i class="ph-bold ph-first-aid-kit"></i> Incapacitados hoy · ${incapHoy.length}</p>
+                    ${incapHoy.map(i => `<p class="text-[12px] text-rose-900 py-0.5"><b>${escapeHtml(i.trabajador || i.trabajador_cedula)}</b> <span class="text-rose-700">· hasta el ${escapeHtml(diaCortoEs(i.fecha_fin))}</span></p>`).join('')}
+                    <p class="text-[10px] text-rose-700 mt-1">No están disponibles. SSTA registra la incapacidad.</p></div>`;
                 const fila = (r) => {
                     const est = estadoHoyDe(r, hoy);
                     const tarde = llegoTardeHoy(r) ? ' · <span class="text-rose-600 font-bold">llegó tarde</span>' : '';
@@ -7024,18 +7037,28 @@
                 if (supCons.cargando) html += tarjeta('<p class="text-sm text-slate-500">Cargando el consolidado...</p>');
                 else if (supCons.error) html += `<p class="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">⚠ ${escapeHtml(supCons.error)}</p>`;
                 else {
-                    const filas = supCons.rows.filter(r => !supCons.persona || r.ref.parent.parent.id === supCons.persona)
-                        .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (a.empleado_nombre || '').localeCompare(b.empleado_nombre || ''));
+                    const filasReg = supCons.rows.filter(r => !supCons.persona || r.ref.parent.parent.id === supCons.persona);
+                    // Días de incapacidad de su gente en el mes (sin los días que ya tienen registro).
+                    const ocupados = new Set(supCons.rows.map(r => `${r.ref.parent.parent.id}|${r.fecha || r.id}`));
+                    const mias = cedulasDelSupervisor();
+                    const filasIncap = supIncap.filter(i => mias.has(i.trabajador_cedula) && (!supCons.persona || i.trabajador_cedula === supCons.persona))
+                        .flatMap(i => diasDeIncapacidadEnRango(i, `${supCons.mes}-01`, `${supCons.mes}-31`).filter(f => !ocupados.has(`${i.trabajador_cedula}|${f}`))
+                            .map(f => ({ esIncapacidadDia: true, fecha: f, nombre: i.trabajador || i.trabajador_cedula, cedula: i.trabajador_cedula, inicio: i.fecha_inicio, fin: i.fecha_fin })));
+                    const filas = [...filasReg, ...filasIncap]
+                        .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (a.empleado_nombre || a.nombre || '').localeCompare(b.empleado_nombre || b.nombre || ''));
                     if (!filas.length) html += tarjeta('<p class="text-sm text-slate-500">No hay registros en ese mes.</p>');
                     else {
                         const n2 = (v) => Number(v) || 0;
                         // Con una sola obra no se repite la columna (ya sale arriba): la tabla cabe mejor en el celular.
                         const variasObras = (supPerfil.obras || []).length > 1;
                         const gps = (loc) => loc ? `<a href="https://www.google.com/maps?q=${Number(loc.lat)},${Number(loc.lng)}" target="_blank" rel="noopener" class="text-blue-500 underline font-semibold"><i class="ph-bold ph-map-pin"></i> GPS</a>${loc.exactitud_m ? ` <span class="font-mono ${loc.exactitud_m <= 20 ? 'text-emerald-600' : loc.exactitud_m <= 100 ? 'text-amber-600' : 'text-rose-600'}">±${Number(loc.exactitud_m) || 0}m</span>` : ''}` : '<span class="text-slate-300">-</span>';
-                        const tot = filas.reduce((a, r) => ({ ord: a.ord + (r.estado === 'completado' ? n2(r.horas_ordinarias) : 0), ext: a.ext + (r.estado === 'completado' ? horasExtraDe(r) : 0) }), { ord: 0, ext: 0 });
-                        html += `<p class="text-[11px] text-slate-500 px-1">${filas.length} registro${filas.length === 1 ? '' : 's'} · ${textoHorasCorto(tot.ord)} ordinarias · ${textoHorasCorto(tot.ext)} extra<span class="sm:hidden"> · desliza la tabla → para ver las horas y el lápiz</span></p>
+                        const tot = filas.filter(r => !r.esIncapacidadDia).reduce((a, r) => ({ ord: a.ord + (r.estado === 'completado' ? n2(r.horas_ordinarias) : 0), ext: a.ext + (r.estado === 'completado' ? horasExtraDe(r) : 0) }), { ord: 0, ext: 0 });
+                        const nReg = filas.filter(r => !r.esIncapacidadDia).length, nInc = filas.length - nReg;
+                        html += `<p class="text-[11px] text-slate-500 px-1">${nReg} registro${nReg === 1 ? '' : 's'}${nInc ? ` · ${nInc} día${nInc === 1 ? '' : 's'} de incapacidad` : ''} · ${textoHorasCorto(tot.ord)} ordinarias · ${textoHorasCorto(tot.ext)} extra<span class="sm:hidden"> · desliza la tabla → para ver las horas y el lápiz</span></p>
                         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-x-auto"><table class="w-full text-left ${variasObras ? 'min-w-[640px]' : 'min-w-[520px]'}"><thead class="bg-slate-50 text-[10px] uppercase text-slate-500"><tr>
                             <th class="p-2">Fecha</th><th class="p-2">Colaborador</th>${variasObras ? '<th class="p-2">Obra</th>' : ''}<th class="p-2 text-center">Horario</th><th class="p-2 text-center">Liquidación</th><th class="p-2 text-center">Editar</th></tr></thead><tbody>` + filas.map(r => {
+                            if (r.esIncapacidadDia) return `<tr><td class="p-2 border-b border-rose-100 bg-rose-50"><div class="font-mono font-bold text-slate-700 text-xs">${escapeHtml(r.fecha)}</div></td>
+                                <td colspan="${variasObras ? 5 : 4}" class="p-2 border-b border-rose-100 bg-rose-50 text-[11px] text-rose-800 font-semibold"><i class="ph-bold ph-first-aid-kit"></i> Incapacitado — ${escapeHtml(r.nombre)} <span class="font-normal text-rose-600">· del ${escapeHtml(fechaCortaDM(r.inicio))} al ${escapeHtml(fechaCortaDM(r.fin))} · no está disponible</span></td></tr>`;
                             const cedula = r.ref.parent.parent.id;
                             const tarde = n2(r.minutos_tarde) >= TOLERANCIA_TARDANZA_MIN;
                             const hd = getHorarioDiaObra(r.obra, r.fecha);
@@ -7439,7 +7462,7 @@
         document.getElementById('btn-admin-logout').addEventListener('click', async () => {
             if (unsubAdminTable) { unsubAdminTable(); unsubAdminTable = null; }
             if (unsubIncapacidadesAdmin) { unsubIncapacidadesAdmin(); unsubIncapacidadesAdmin = null; }
-            incapacidadesAdminCache = [];
+            incapacidadesAdminCache = []; incapPublicasSincronizadas = false;
             detenerPendientesAdmin();
             asegurarFuenteConsolidado('', '');
             await signOut(auth).catch(e => console.warn('Admin logout fallido:', e));
@@ -8409,6 +8432,28 @@
         // ===================================== Incapacidades =====================================
         let incapacidadesAdminCache = [];
         let unsubIncapacidadesAdmin = null;
+        // Copia SIN datos de salud (ni diagnóstico ni tipo) para que los supervisores sepan quién está incapacitado:
+        // incapacidades_publicas/{mismo id} = { trabajador, trabajador_cedula, fecha_inicio, fecha_fin }.
+        const copiaPublicaIncapacidad = (i) => ({ trabajador: i.trabajador || '', trabajador_cedula: i.trabajador_cedula || '', fecha_inicio: i.fecha_inicio || '', fecha_fin: i.fecha_fin || '' });
+        let incapPublicasSincronizadas = false;
+        // Al entrar Admin: crea las copias que falten (incapacidades registradas antes de este cambio), corrige las que
+        // cambiaron y borra las que ya no tienen incapacidad detrás. Solo escribe lo que difiere.
+        async function sincronizarIncapacidadesPublicas(lista) {
+            try {
+                const snap = await getDocs(collection(db, 'incapacidades_publicas'));
+                const actuales = new Map(snap.docs.map(d => [d.id, d.data()]));
+                const batch = writeBatch(db); let n = 0;
+                lista.forEach(i => {
+                    const c = copiaPublicaIncapacidad(i), a = actuales.get(i.id);
+                    if (!a || Object.keys(c).some(k => a[k] !== c[k]) || Object.keys(a).length !== 4) { batch.set(doc(db, 'incapacidades_publicas', i.id), c); n++; }
+                    actuales.delete(i.id);
+                });
+                actuales.forEach((_, id) => { batch.delete(doc(db, 'incapacidades_publicas', id)); n++; });
+                if (n) await batch.commit();
+            } catch (e) {
+                console.warn('No se pudieron sincronizar las incapacidades para supervisores (¿reglas publicadas?):', e);
+            }
+        }
         // En vivo (dic-2026): si cualquier Admin registra o borra una incapacidad, se actualizan la lista de Incapacidades
         // y los días de incapacidad del Consolidado, sin recargar. Antes la lista se leía una vez al entrar y la tabla
         // podía pintarse antes de que llegara, quedando sin esos días hasta cambiar un filtro.
@@ -8418,6 +8463,7 @@
                 incapacidadesAdminCache = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.fecha_inicio || '').localeCompare(a.fecha_inicio || ''));
                 pintarListaIncapacidadesAdmin();
                 aplicarFiltrosYRenderizar();
+                if (!incapPublicasSincronizadas) { incapPublicasSincronizadas = true; sincronizarIncapacidadesPublicas(incapacidadesAdminCache); }
             }, (err) => {
                 console.error('No se pudo escuchar la lista de incapacidades:', err);
                 renderGestionIncapacidades(); // al menos una lectura normal
@@ -8456,7 +8502,7 @@
             btn.disabled = true;
             try {
                 const ref = doc(collection(db, 'incapacidades'));
-                await setDoc(ref, {
+                const datosIncap = {
                     trabajador: nombre, trabajador_cedula: cedula,
                     fecha_inicio: fechaInicio, fecha_fin: fechaFin, tipo,
                     correo_supervisor: correoSupervisor || null,
@@ -8464,7 +8510,10 @@
                     creado_por: auth.currentUser?.email || 'desconocido',
                     creado_en: new Date().toISOString(),
                     alerta_ultimo_dia_enviada: false
-                });
+                };
+                await setDoc(ref, datosIncap);
+                // Copia sin datos de salud para los supervisores (si falla, la incapacidad igual quedó guardada).
+                setDoc(doc(db, 'incapacidades_publicas', ref.id), copiaPublicaIncapacidad(datosIncap)).catch(e => console.warn('Copia para supervisores no guardada:', e));
 
                 document.getElementById('incapacidad-trabajador').value = '';
                 document.getElementById('incapacidad-fecha-inicio').value = '';
@@ -8565,6 +8614,7 @@
                     UI.showConfirm("Eliminar Incapacidad", `¿Seguro que quieres eliminar el registro de incapacidad de ${btn.dataset.trabajador}?`, async () => {
                         try {
                             await deleteDoc(doc(db, 'incapacidades', btn.dataset.id));
+                            deleteDoc(doc(db, 'incapacidades_publicas', btn.dataset.id)).catch(e => console.warn('Copia para supervisores no borrada:', e));
                             await renderGestionIncapacidades();
                             registrarAuditoria('Eliminar incapacidad', btn.dataset.trabajador);
                             UI.showAlert("Eliminado", "Registro de incapacidad eliminado.", "success");
@@ -10775,6 +10825,17 @@
         // Días de incapacidad (colección "incapacidades") como filas del Consolidado del Admin, día por día.
         // Son solo visuales: no tienen horas, no entran en los totales ni en el costo, y no se guardan en registros.
         // No se muestra el diagnóstico (dato de salud), solo el tipo y quién la registró.
+        // Fechas (AAAA-MM-DD) de una incapacidad que caen entre desde y hasta (ambos incluidos).
+        function diasDeIncapacidadEnRango(inc, desde, hasta) {
+            if (!inc || !inc.fecha_inicio || !inc.fecha_fin) return [];
+            const ini = inc.fecha_inicio > desde ? inc.fecha_inicio : desde;
+            const fin = inc.fecha_fin < hasta ? inc.fecha_fin : hasta;
+            const out = [];
+            for (let d = new Date(ini + 'T12:00:00'); d.toLocaleDateString('en-CA') <= fin && out.length < 400; d.setDate(d.getDate() + 1)) out.push(d.toLocaleDateString('en-CA'));
+            return out;
+        }
+        // "2026-11-10" -> "10/11"
+        const fechaCortaDM = (f) => f ? `${f.slice(8, 10)}/${f.slice(5, 7)}` : '';
         function filasIncapacidadConsolidado(filtrados, cedulaFiltro, mesFiltro, obraFiltro) {
             if (obraFiltro) return []; // la incapacidad no tiene obra: con un filtro de obra no se sabe si corresponde
             const fechas = filtrados.map(r => r.fecha || '').filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f)).sort();
@@ -10787,11 +10848,7 @@
             for (const inc of incapacidadesAdminCache) {
                 if (!inc.trabajador_cedula || !inc.fecha_inicio || !inc.fecha_fin) continue;
                 if (cedulaFiltro && inc.trabajador_cedula !== cedulaFiltro) continue;
-                const ini = inc.fecha_inicio > desde ? inc.fecha_inicio : desde;
-                const fin = inc.fecha_fin < hasta ? inc.fecha_fin : hasta;
-                if (ini > fin) continue;
-                for (let d = new Date(ini + 'T12:00:00'); d.toLocaleDateString('en-CA') <= fin; d.setDate(d.getDate() + 1)) {
-                    const f = d.toLocaleDateString('en-CA');
+                for (const f of diasDeIncapacidadEnRango(inc, desde, hasta)) {
                     if (ocupados.has(`${inc.trabajador_cedula}|${f}`)) continue; // si ese día hay registro real, se muestra el registro
                     out.push({ esIncapacidadDia: true, fecha: f, cedula: inc.trabajador_cedula, empleado_nombre: inc.trabajador || '', tipo: inc.tipo || 'Incapacidad', inicio: inc.fecha_inicio, fin: inc.fecha_fin });
                 }
@@ -11682,10 +11739,28 @@
 
         // Desde nov-2026 el Excel se arma con ExcelJS (antes SheetJS): una hoja "Tarjeta de Tiempo" por colaborador,
         // con colores, fórmulas y firmas (ver construirLibroConsolidado).
+        // Días de incapacidad de cada persona del Excel, en los meses que cubre el archivo (sin los días que ya tienen registro).
+        function incapacidadesParaTarjetas(rows) {
+            const mapa = new Map();
+            const fechas = rows.map(r => r.fecha || '').filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f)).sort();
+            if (!fechas.length) return mapa;
+            const desde = `${fechas[0].slice(0, 7)}-01`, hasta = `${fechas[fechas.length - 1].slice(0, 7)}-31`;
+            const ocupados = new Set(rows.map(r => `${r.cedula}|${r.fecha}`));
+            const cedulas = new Set(rows.map(r => r.cedula).filter(Boolean));
+            incapacidadesAdminCache.forEach(inc => {
+                if (!cedulas.has(inc.trabajador_cedula)) return;
+                diasDeIncapacidadEnRango(inc, desde, hasta).forEach(f => {
+                    if (ocupados.has(`${inc.trabajador_cedula}|${f}`)) return;
+                    if (!mapa.has(inc.trabajador_cedula)) mapa.set(inc.trabajador_cedula, []);
+                    mapa.get(inc.trabajador_cedula).push({ fecha: f, tipo: inc.tipo || '', inicio: inc.fecha_inicio, fin: inc.fecha_fin });
+                });
+            });
+            return mapa;
+        }
         async function descargarExcelConsolidado(rows, nombreArchivo, filtroDescripcion) {
             const [ExcelJS, especiales, perfiles] = await Promise.all([cargarExcelJS(), diasEspecialesParaTarjetas(rows),
                 obtenerPerfilesEmpleados().catch(e => { console.warn('No se pudieron leer los cargos para la Tarjeta de Tiempo:', e); return new Map(); })]);
-            const wb = construirLibroConsolidado(ExcelJS, rows, filtroDescripcion, especiales, perfiles);
+            const wb = construirLibroConsolidado(ExcelJS, rows, filtroDescripcion, especiales, perfiles, incapacidadesParaTarjetas(rows));
             const buffer = await wb.xlsx.writeBuffer();
             descargarBlobComoArchivo(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nombreArchivo);
         }
@@ -11833,6 +11908,7 @@
             const filasDia = [
                 ...datos.dias.map(d => ({ tipo: 'dia', fecha: d[2] || '', d })),
                 ...(datos.descansos || []).map(x => ({ tipo: 'descanso', fecha: x.fecha, texto: `🌙 ${x.etiqueta}` })),
+                ...(datos.incapacidades || []).map(x => ({ tipo: 'incapacidad', fecha: x.fecha, texto: `🩺 Incapacidad (${x.tipo || 'sin tipo'}) — del ${fechaCortaDM(x.inicio)} al ${fechaCortaDM(x.fin)} · sin horas: RRHH define el pago` })),
                 ...(datos.sanciones || []).map(f => ({ tipo: 'sancion', fecha: f, texto: '⚠ Descanso dominical NO remunerado — tuvo una ausencia injustificada esta semana (art. 173 CST)' })),
             ].sort((a, b) => a.fecha.localeCompare(b.fecha));
             const R0 = 10, n = Math.max(filasDia.length, 1), RL = R0 + n - 1, RT = RL + 1;
@@ -11841,8 +11917,8 @@
                 const r = R0 + i;
                 const fecha = fila.fecha;
                 if (fila.tipo !== 'dia') {
-                    const verde = fila.tipo === 'descanso';
-                    const fondo = verde ? 'FFE2F5EA' : 'FFFCE4E4', tinta = verde ? 'FF047857' : 'FFB91C1C';
+                    const verde = fila.tipo === 'descanso', incap = fila.tipo === 'incapacidad';
+                    const fondo = verde ? 'FFE2F5EA' : incap ? 'FFFDE8F1' : 'FFFCE4E4', tinta = verde ? 'FF047857' : incap ? 'FF9D174D' : 'FFB91C1C';
                     poner(`A${r}`, fechaExcel(fecha), { numFmt: 'dd/mm/yyyy', border: CAJA, fill: fondo, align: { horizontal: 'center' } });
                     poner(`B${r}`, DIAS_SEMANA_ES[new Date(fecha + 'T12:00:00').getDay()], { border: CAJA, fill: fondo, align: { horizontal: 'center' } });
                     poner(`C${r}`, '', { border: CAJA, fill: fondo });
@@ -11933,6 +12009,7 @@
                 ['Días por revisar (horas sin confirmar)', nv.diasPorRevisar, 'días', INT],
                 ['Turnos sin cerrar', nv.turnosAbiertos, 'días', INT],
                 ['Descansos y festivos remunerados (no trabajados)', (datos.descansos || []).length, 'días', INT],
+                ['Días de incapacidad (RRHH define el pago)', (datos.incapacidades || []).length, 'días', INT, (datos.incapacidades || []).length ? 'FFFDE8F1' : null],
             ];
             novedades.forEach(([t, f, u, fmt, hl], i) => {
                 const r = e0 + i;
@@ -11982,13 +12059,14 @@
         // Arma el libro: una hoja "Tarjeta de Tiempo" por colaborador. Desde nov-2026 ya no lleva la hoja "Consolidado":
         // la tarjeta trae el mismo registro diario y, al final, el detalle de permisos y ausencias.
         // perfiles (opcional): Map cedula -> ficha de empleados/{cedula}, de donde sale el cargo de cada tarjeta.
-        function construirLibroConsolidado(ExcelJS, rows, filtroDescripcion, especialesPorCedula, perfiles) {
+        // incapacidadesPorCedula (opcional): Map(cedula -> [{ fecha, tipo, inicio, fin }]) con los días de incapacidad a mostrar.
+        function construirLibroConsolidado(ExcelJS, rows, filtroDescripcion, especialesPorCedula, perfiles, incapacidadesPorCedula) {
             const wb = new ExcelJS.Workbook();
             wb.creator = 'Tarjeta de Tiempo INDIMON';
             const porPersona = new Map();
             rows.forEach(r => { const k = r.cedula || r.empleado_nombre || '—'; if (!porPersona.has(k)) porPersona.set(k, []); porPersona.get(k).push(r); });
             const usados = new Set();
-            [...porPersona.entries()].map(([k, rs]) => ({ ...datosTarjetaColaborador(rs, especialesPorCedula?.get(k)), cargo: perfiles?.get(k)?.cargo || rs.find(r => r.cargo)?.cargo || '' })).sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''))
+            [...porPersona.entries()].map(([k, rs]) => ({ ...datosTarjetaColaborador(rs, especialesPorCedula?.get(k)), cargo: perfiles?.get(k)?.cargo || rs.find(r => r.cargo)?.cargo || '', incapacidades: incapacidadesPorCedula?.get(k) || [] })).sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''))
                 .forEach(d => agregarHojaTarjeta(wb, d, nombreHojaTarjeta(d.nombre || d.cedula, usados), filtroDescripcion));
             wb.calcProperties = { ...(wb.calcProperties || {}), fullCalcOnLoad: true };
             return wb;

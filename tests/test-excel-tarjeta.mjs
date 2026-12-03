@@ -94,6 +94,18 @@ const usados = new Set();
 caso('Nombres de hoja: máximo 31 caracteres, sin repetir ni caracteres prohibidos',
   nombreHojaTarjeta('MARÍA FERNANDA DE LOS ÁNGELES RODRÍGUEZ / PÉREZ', usados).length <= 31 && nombreHojaTarjeta('ANA', usados) === 'ANA' && nombreHojaTarjeta('ana', usados) === 'ana (2)');
 
+// Incapacidades (dic-2026): días sin registro, como filas rosadas, más el total en las novedades. Sin diagnóstico.
+const incap = new Map([['111', [{ fecha: '2026-11-12', tipo: 'Enfermedad General', inicio: '2026-11-12', fin: '2026-11-13' }, { fecha: '2026-11-13', tipo: 'Enfermedad General', inicio: '2026-11-12', fin: '2026-11-13' }]]]);
+const wbI = construirLibroConsolidado(ExcelJS, rows, 'Mes: 2026-11', especiales, new Map(), incap);
+const wsI = wbI.getWorksheet('ANA PRUEBA');
+const textosI = []; wsI.eachRow(r => { const v = r.getCell(4).value; if (typeof v === 'string') textosI.push([r.number, v, r.getCell(1).value]); });
+const filasInc = textosI.filter(([, v]) => v.startsWith('🩺 Incapacidad (Enfermedad General) — del 12/11 al 13/11'));
+caso('Incapacidad: 2 filas (12 y 13 nov) en orden de fecha, con tipo y fechas',
+  filasInc.length === 2 && filasInc.every(([, , a]) => a instanceof Date) && filasInc[0][2].toISOString().slice(0, 10) === '2026-11-12');
+let filaTotalI = null; wsI.eachRow(r => r.eachCell(c => { if (c.value === 'Días de incapacidad (RRHH define el pago)') filaTotalI = r.number; }));
+caso('Incapacidad: total "Días de incapacidad" = 2 en las novedades', filaTotalI && wsI.getRow(filaTotalI).getCell(19).value === 2);
+caso('Sin incapacidades, la tarjeta dice 0 días de incapacidad', (() => { let f = null; ws.eachRow(r => r.eachCell(c => { if (c.value === 'Días de incapacidad (RRHH define el pago)') f = r.number; })); return f && ws.getRow(f).getCell(19).value === 0; })());
+
 const buffer = await wb.xlsx.writeBuffer();
 const vuelta = new ExcelJS.Workbook();
 await vuelta.xlsx.load(buffer);

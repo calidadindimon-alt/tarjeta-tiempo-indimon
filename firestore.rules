@@ -668,6 +668,15 @@ service cloud.firestore {
     // true; por eso, sin ser admin, solo se permite tocar ese único campo.
     // -------------------------------------------------------------------------
     // PRIVACIDAD (30/10): tipo y diagnóstico médico: solo Admin o el colaborador al que pertenece.
+    // COPIA PARA SUPERVISORES (dic-2026): quién está incapacitado y hasta cuándo, SIN datos de salud (ni diagnóstico ni tipo),
+    // para que el supervisor sepa con quién cuenta. La escribe solo Admin, con exactamente estos cuatro campos.
+    match /incapacidades_publicas/{id} {
+      allow read: if esAdmin() || supervisorActivo();
+      allow create, update: if esAdmin() &&
+        request.resource.data.keys().hasOnly(['trabajador', 'trabajador_cedula', 'fecha_inicio', 'fecha_fin']);
+      allow delete: if esAdmin();
+    }
+
     match /incapacidades/{id} {
       allow read: if esAdmin() || esDuenoDe(resource.data.get('trabajador_cedula', null));
       allow create, delete: if esAdmin();

@@ -105,6 +105,8 @@ await caso(C, 'NO abre el archivo del desprendible de otro', NO, () => getDoc(do
 await caso(C, 'NO lista los archivos de desprendibles', NO, () => getDocs(collection(ana, 'desprendibles_archivos')));
 await caso(C, 'NO sube archivos de desprendibles', NO, () => setDoc(doc(ana, 'desprendibles_archivos/x__0'), { trabajador_cedula: '111', datos: 'x' }));
 await caso(C, 'NO cambia el archivo de su desprendible', NO, () => updateDoc(doc(ana, 'desprendibles_archivos/d1__0'), { datos: 'otro' }));
+await caso(C, 'NO lee la lista de incapacidades para supervisores', NO, () => getDocs(collection(ana, 'incapacidades_publicas')));
+await caso(G, 'NO lee la lista de incapacidades para supervisores sin sesión', NO, () => getDocs(collection(anon, 'incapacidades_publicas')));
 await caso(C, 'sí marca su entrada (escribe su registro de hoy)', SI, () => setDoc(doc(ana, `empleados/111/registros/${HOY}`), { fecha: HOY, entrada: '07:30', estado: 'activo', horas_ordinarias: 0 }));
 
 await caso(C, 'sí sale a una cita y vuelve (salidas_permiso en su registro de hoy)', SI, () => updateDoc(doc(ana, `empleados/111/registros/${HOY}`), { salidas_permiso: [{ motivo: 'Cita médica', sale: '10:00', vuelve: '12:00' }] }));
@@ -228,6 +230,15 @@ await caso(S, 'NO se asigna otra obra', NO, () => updateDoc(doc(sup, 'supervisor
 await caso(S, 'NO se crea como supervisor', NO, () => setDoc(doc(intruso, 'supervisores/uX'), { nombre: 'X', obras: ['BODEGA'], activo: true }));
 await caso(S, 'sí consulta los registros de SU obra (collectionGroup por obra)', SI, () => getDocs(query(collectionGroup(sup, 'registros'), where('obra', '==', 'BODEGA'))));
 await caso(S, 'NO consulta los registros de otra obra', NO, () => getDocs(query(collectionGroup(sup, 'registros'), where('obra', '==', 'PLANTA NORTE'))));
+const incPub = { trabajador: 'ANA PRUEBA', trabajador_cedula: '111', fecha_inicio: '2026-11-10', fecha_fin: '2026-11-15' };
+await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), 'incapacidades_publicas/ip1'), incPub); });
+await caso(S, 'sí ve quién está incapacitado (copia sin datos de salud)', SI, () => getDocs(collection(sup, 'incapacidades_publicas')));
+await caso(S, 'NO ve la incapacidad completa (con diagnóstico)', NO, () => getDoc(doc(sup, 'incapacidades/i2')));
+await caso(S, 'NO escribe en la copia de incapacidades', NO, () => setDoc(doc(sup, 'incapacidades_publicas/x'), incPub));
+await caso(S, 'desactivado: NO ve las incapacidades', NO, () => getDocs(collection(supOff, 'incapacidades_publicas')));
+await caso(A, 'Admin sí guarda la copia sin datos de salud', SI, () => setDoc(doc(admin, 'incapacidades_publicas/ip2'), incPub));
+await caso(A, 'Admin NO puede meter el diagnóstico en la copia', NO, () => setDoc(doc(admin, 'incapacidades_publicas/ip3'), { ...incPub, diagnostico: 'X' }));
+await caso(A, 'Admin sí borra la copia', SI, () => deleteDoc(doc(admin, 'incapacidades_publicas/ip2')));
 // Corregir el horario (dic-2026): días cerrados de SU obra, de los últimos 15 días, solo horas.
 const HACE3 = diaColombia(-3), HACE20 = diaColombia(-20);
 await env.withSecurityRulesDisabled(async (ctx) => {
