@@ -3551,7 +3551,8 @@
         }
 
         // Etiqueta del día de descanso remunerado (festivo entre semana, sábado o domingo).
-        function etiquetaDescansoRemunerado(fecha, registrosSemana, segundaPersona) {
+        // conIncapacidad: la semana tuvo días de incapacidad (justa causa): igual se cumple y se paga el descanso (art. 173 CST).
+        function etiquetaDescansoRemunerado(fecha, registrosSemana, segundaPersona, conIncapacidad = false) {
             const meta = metaSemanalOrdinaria(fecha, registrosSemana.filter(r => horasTrabajadasRegistro(r) > 0).map(r => r.fecha));
             const [y, m, d] = fecha.split('-').map(Number);
             const dow = new Date(y, m - 1, d).getDay();
@@ -3559,6 +3560,7 @@
             if (dow >= 1 && dow <= 5 && esDiaFestivo(fecha)) {
                 return `Festivo remunerado — no se repone ni se alarga la jornada (meta de la semana: ${metaTxt} h)`;
             }
+            if (conIncapacidad) return `Descanso remunerado — semana cumplida (con incapacidad, que es justa causa)`;
             return `Descanso remunerado — ${segundaPersona ? 'trabajaste' : 'trabajó'} todos los días laborales de la semana`;
         }
 
@@ -4641,19 +4643,34 @@
                 const hoy = getTodayStr();
                 const [anioMes, mesNum] = mesStr.split('-').map(Number);
                 const ultimoDiaMes = new Date(anioMes, mesNum, 0).getDate();
-                const fechasConPermiso = new Set(Object.keys(permisosPorFecha));
+                // Sus incapacidades también cuentan como días justificados para el descanso (ver calcularDiasDescansoInferidoAdmin).
+                let fechasIncap = new Set();
+                let incapsMias = [];
+                try {
+                    const snapInc = await getDocs(query(collection(db, 'incapacidades'), where('trabajador_cedula', '==', currentUserId)));
+                    incapsMias = snapInc.docs.map(x => x.data());
+                    fechasIncap = fechasIncapacidadDelMes(incapsMias, mesStr);
+                } catch (e) { console.warn('No se pudieron leer tus incapacidades para el descanso:', e); }
+                // Sus días de incapacidad del mes (hasta hoy) también salen en el historial, día por día.
+                const incapPorFecha = new Map();
+                incapsMias.forEach(i => diasDeIncapacidadEnRango(i, `${mesStr}-01`, `${mesStr}-31`).forEach(f => {
+                    if (f > hoy || registrosPorFecha[f]) return;
+                    incapPorFecha.set(f, i);
+                    fechas.add(f);
+                }));
+                const fechasConPermiso = new Set([...Object.keys(permisosPorFecha), ...fechasIncap]);
                 const diasDescansoInferido = new Map(); // fecha -> etiqueta
                 const diasSancionDominical = new Set();
                 for (let dia = 1; dia <= ultimoDiaMes; dia++) {
                     const fecha = `${mesStr}-${String(dia).padStart(2, '0')}`;
-                    if (fecha >= hoy || registrosPorFecha[fecha] || permisosPorFecha[fecha] || !esFinDeSemanaOFestivo(fecha)) continue;
+                    if (fecha >= hoy || registrosPorFecha[fecha] || permisosPorFecha[fecha] || fechasIncap.has(fecha) || !esFinDeSemanaOFestivo(fecha)) continue;
                     const [lunes, domingo] = getRangoSemana(fecha);
                     const registrosSemana = todosLosRegistros.filter(r => r.fecha >= lunes && r.fecha <= domingo);
                     if (fecha === domingo && diasADescontarPorSemana(registrosSemana) > 0) {
                         diasSancionDominical.add(fecha);
                         fechas.add(fecha);
                     } else if (esDiaDescansoInferido(fecha, registrosSemana, primeraFecha, fechasConPermiso)) {
-                        diasDescansoInferido.set(fecha, etiquetaDescansoRemunerado(fecha, registrosSemana, true));
+                        diasDescansoInferido.set(fecha, etiquetaDescansoRemunerado(fecha, registrosSemana, true, semanaConIncapacidad(fecha, fechasIncap)));
                         fechas.add(fecha);
                     }
                 }
@@ -4677,6 +4694,17 @@
                             <div>
                                 <div class="text-xs font-bold text-slate-700">${fechaCortaMT(fecha)}</div>
                                 <div class="text-[10px] text-rose-700 font-semibold mt-0.5 flex items-center gap-1"><i class="ph-bold ph-warning-circle"></i> Descanso dominical NO remunerado — ausencia injustificada esta semana (Art. 173 CST)</div>
+                            </div>
+                        </div>`;
+                    }
+
+                    const incDia = incapPorFecha.get(fecha);
+                    if (incDia) {
+                        return `
+                        <div class="flex items-center justify-between bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                            <div>
+                                <div class="text-xs font-bold text-slate-700">${fechaCortaMT(fecha)}</div>
+                                <div class="text-[10px] text-rose-700 font-semibold mt-0.5 flex items-center gap-1"><i class="ph-bold ph-first-aid-kit"></i> Incapacidad${incDia.tipo ? ` (${escHtml(incDia.tipo)})` : ''} · del ${escHtml(fechaCortaDM(incDia.fecha_inicio))} al ${escHtml(fechaCortaDM(incDia.fecha_fin))}</div>
                             </div>
                         </div>`;
                     }
@@ -10796,7 +10824,11 @@
                     todosLosRegistros.push(r);
                     if (r.fecha.startsWith(mesStr)) registrosPorFecha[r.fecha] = r;
                 });
-                const fechasConPermiso = permisosPorCedula?.get(cedula) || new Set();
+                // Los días de incapacidad cuentan como días justificados de la semana (igual que un permiso): si la persona
+                // trabajó o estuvo incapacitada todos los días laborales, el sábado/domingo es descanso remunerado.
+                // Solo una ausencia injustificada hace perder el descanso (art. 173 CST, ver diasADescontarPorSemana).
+                const fechasIncap = fechasIncapacidadDelMes(incapacidadesAdminCache.filter(i => i.trabajador_cedula === cedula), mesStr);
+                const fechasConPermiso = new Set([...(permisosPorCedula?.get(cedula) || []), ...fechasIncap]);
 
                 const hoy = getTodayStr();
                 const [anioMes, mesNum] = mesStr.split('-').map(Number);
@@ -10812,7 +10844,7 @@
                     if (fecha === domingo && diasADescontarPorSemana(registrosSemana) > 0) {
                         sancion.push(fecha);
                     } else if (esDiaDescansoInferido(fecha, registrosSemana, primeraFecha, fechasConPermiso)) {
-                        descanso.push({ fecha, etiqueta: etiquetaDescansoRemunerado(fecha, registrosSemana, false) });
+                        descanso.push({ fecha, etiqueta: etiquetaDescansoRemunerado(fecha, registrosSemana, false, semanaConIncapacidad(fecha, fechasIncap)) });
                     }
                 }
                 return { descanso, sancion };
@@ -10835,6 +10867,21 @@
             return out;
         }
         // "2026-11-10" -> "10/11"
+        // Fechas de incapacidad que tocan el mes (incluye los días del mes anterior que caen en la primera semana,
+        // para decidir el descanso de esa semana).
+        function fechasIncapacidadDelMes(incapacidades, mesStr) {
+            const d = new Date(`${mesStr}-01T12:00:00`); d.setDate(d.getDate() - 6);
+            const desde = d.toLocaleDateString('en-CA'), hasta = `${mesStr}-31`;
+            return new Set((incapacidades || []).flatMap(i => diasDeIncapacidadEnRango(i, desde, hasta)));
+        }
+        // ¿La semana (lunes a viernes) de esta fecha tiene algún día de incapacidad?
+        function semanaConIncapacidad(fecha, fechasIncap) {
+            if (!fechasIncap || !fechasIncap.size) return false;
+            const [lunes] = getRangoSemana(fecha);
+            const [y, m, d] = lunes.split('-').map(Number);
+            for (let i = 0; i < 5; i++) if (fechasIncap.has(new Date(y, m - 1, d + i).toLocaleDateString('en-CA'))) return true;
+            return false;
+        }
         const fechaCortaDM = (f) => f ? `${f.slice(8, 10)}/${f.slice(5, 7)}` : '';
         function filasIncapacidadConsolidado(filtrados, cedulaFiltro, mesFiltro, obraFiltro) {
             if (obraFiltro) return []; // la incapacidad no tiene obra: con un filtro de obra no se sabe si corresponde
