@@ -13,6 +13,8 @@ export function extraerDescansoInferido(fuente) {
     bloqueBalanceado(fuente, 'function esDominicalOFestivo(fechaStr) {'),
     bloqueBalanceado(fuente, 'function getRangoSemana(fechaStr) {'),
     hastaPuntoYComa(fuente, 'const HORARIO_PACTADO_HORAS = {'),
+    hastaPuntoYComa(fuente, 'const FECHA_INICIO_META_FESTIVO_35 ='),
+    hastaPuntoYComa(fuente, 'const HORAS_DESCUENTO_FESTIVO ='),
     bloqueBalanceado(fuente, 'function metaSemanalOrdinaria(fechaStr, fechasConTrabajo) {'),
     bloqueBalanceado(fuente, 'function horasTrabajadasRegistro(r) {'),
     bloqueBalanceado(fuente, 'function etiquetaDescansoRemunerado(fecha, registrosSemana, segundaPersona, conIncapacidad = false) {'),

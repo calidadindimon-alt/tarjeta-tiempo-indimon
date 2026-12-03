@@ -3480,15 +3480,24 @@
         // Meta semanal de horas ordinarias de la semana (lunes-domingo) que contiene fechaStr.
         // fechasConTrabajo: fechas de esa semana en las que la persona SÍ trabajó; un festivo trabajado
         // no se descuenta de la meta (se paga aparte con el recargo dominical/festivo).
+        // Decisión de INDIMON (dic-2026): desde el 1-dic-2026, una semana con UN festivo no trabajado descuenta 7 h
+        // (42 h repartidas en 6 días) y queda en 35 h, sin importar el día del festivo. Antes descontaba las horas del
+        // horario pactado de ese día (8,5 h → 33,5 h; viernes 8 h → 34 h), y quien trabajaba un poco más esa semana salía
+        // con extras de más (p. ej. 34 h → 0,5 h extra). Las semanas con DOS o más festivos (jueves y viernes santo)
+        // siguen descontando el horario pactado de cada festivo, como antes.
+        const FECHA_INICIO_META_FESTIVO_35 = '2026-12-01';
+        const HORAS_DESCUENTO_FESTIVO = 7;
         function metaSemanalOrdinaria(fechaStr, fechasConTrabajo) {
             const [lunes] = getRangoSemana(fechaStr);
             const [y, m, d] = lunes.split('-').map(Number);
             const trabajadas = new Set(fechasConTrabajo || []);
             let descuento = 0;
+            const festivosNoTrabajados = [];
             for (let i = 0; i < 5; i++) {
                 const f = new Date(y, m - 1, d + i).toLocaleDateString('en-CA');
-                if (esDiaFestivo(f) && !trabajadas.has(f)) descuento += HORARIO_PACTADO_HORAS[i + 1];
+                if (esDiaFestivo(f) && !trabajadas.has(f)) { descuento += HORARIO_PACTADO_HORAS[i + 1]; festivosNoTrabajados.push(f); }
             }
+            if (festivosNoTrabajados.length === 1 && festivosNoTrabajados[0] >= FECHA_INICIO_META_FESTIVO_35) descuento = HORAS_DESCUENTO_FESTIVO;
             return Math.max(0, LEY.JORNADA_ORDINARIA_SEMANAL - descuento);
         }
 
