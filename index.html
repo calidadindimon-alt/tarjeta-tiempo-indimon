@@ -8459,6 +8459,7 @@
                 document.getElementById('form-agregar-incapacidad').classList.remove('grid');
 
                 await renderGestionIncapacidades();
+                aplicarFiltrosYRenderizar(); // el Consolidado muestra los días de la incapacidad recién registrada
                 registrarAuditoria('Registrar incapacidad', `${nombre}: ${fechaInicio} a ${fechaFin} (${tipo})`);
                 UI.showAlert("Guardado", `Incapacidad de ${nombre} registrada. Se verá reflejada en su "Mi Tarjeta".`, "success");
             } catch (e) {
@@ -8549,6 +8550,7 @@
                         try {
                             await deleteDoc(doc(db, 'incapacidades', btn.dataset.id));
                             await renderGestionIncapacidades();
+                            aplicarFiltrosYRenderizar();
                             registrarAuditoria('Eliminar incapacidad', btn.dataset.trabajador);
                             UI.showAlert("Eliminado", "Registro de incapacidad eliminado.", "success");
                         } catch (err) {
@@ -10755,6 +10757,33 @@
             }
         }
 
+        // Días de incapacidad (colección "incapacidades") como filas del Consolidado del Admin, día por día.
+        // Son solo visuales: no tienen horas, no entran en los totales ni en el costo, y no se guardan en registros.
+        // No se muestra el diagnóstico (dato de salud), solo el tipo y quién la registró.
+        function filasIncapacidadConsolidado(filtrados, cedulaFiltro, mesFiltro, obraFiltro) {
+            if (obraFiltro) return []; // la incapacidad no tiene obra: con un filtro de obra no se sabe si corresponde
+            const fechas = filtrados.map(r => r.fecha || '').filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f)).sort();
+            let desde, hasta;
+            if (mesFiltro) { desde = `${mesFiltro}-01`; hasta = `${mesFiltro}-31`; }
+            else if (fechas.length) { desde = fechas[0]; hasta = fechas[fechas.length - 1]; }
+            else return [];
+            const ocupados = new Set(filtrados.map(r => `${r.cedula}|${r.fecha}`));
+            const out = [];
+            for (const inc of incapacidadesAdminCache) {
+                if (!inc.trabajador_cedula || !inc.fecha_inicio || !inc.fecha_fin) continue;
+                if (cedulaFiltro && inc.trabajador_cedula !== cedulaFiltro) continue;
+                const ini = inc.fecha_inicio > desde ? inc.fecha_inicio : desde;
+                const fin = inc.fecha_fin < hasta ? inc.fecha_fin : hasta;
+                if (ini > fin) continue;
+                for (let d = new Date(ini + 'T12:00:00'); d.toLocaleDateString('en-CA') <= fin; d.setDate(d.getDate() + 1)) {
+                    const f = d.toLocaleDateString('en-CA');
+                    if (ocupados.has(`${inc.trabajador_cedula}|${f}`)) continue; // si ese día hay registro real, se muestra el registro
+                    out.push({ esIncapacidadDia: true, fecha: f, cedula: inc.trabajador_cedula, empleado_nombre: inc.trabajador || '', tipo: inc.tipo || 'Incapacidad', inicio: inc.fecha_inicio, fin: inc.fecha_fin });
+                }
+            }
+            return out;
+        }
+
         async function aplicarFiltrosYRenderizar() {
             const cedulaFiltro = document.getElementById('filtro-colaborador').value;
             const mesFiltro = document.getElementById('filtro-mes').value; // formato AAAA-MM
@@ -10848,6 +10877,8 @@
                     }
                 }
             }
+            const filasIncap = filasIncapacidadConsolidado(filtrados, cedulaFiltro, mesFiltro, obraFiltro);
+            if (filasIncap.length) filasParaRenderizar = [...filasParaRenderizar, ...filasIncap].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
             renderAdminTable(filasParaRenderizar);
         }
 
@@ -10915,6 +10946,18 @@
                         <td colspan="6" class="p-2 border-b border-emerald-100 bg-emerald-50 text-[10px] text-emerald-700 font-semibold">
                             <span class="font-mono font-bold text-slate-700 text-xs">${escHtml(r.fecha)}</span>
                             <i class="ph-bold ph-moon-stars"></i> ${escHtml(r.etiqueta || 'Descanso remunerado')} — ${escHtml(r.empleado_nombre || 'colaborador')}
+                        </td>`;
+                    tbody.appendChild(tr);
+                    return;
+                }
+                if (r.esIncapacidadDia) {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
+                        <td class="p-2 border-b border-rose-100"></td>
+                        <td colspan="6" class="p-2 border-b border-rose-100 bg-rose-50 text-[10px] text-rose-800 font-semibold">
+                            <span class="font-mono font-bold text-slate-700 text-xs">${escHtml(r.fecha)}</span>
+                            <i class="ph-bold ph-first-aid-kit"></i> Incapacidad (${escHtml(r.tipo)}) — ${escHtml(r.empleado_nombre || 'colaborador')}
+                            <span class="font-normal text-rose-600">· del ${escHtml(r.inicio)} al ${escHtml(r.fin)} · sin horas: no se paga como jornada (RRHH define el pago)</span>
                         </td>`;
                     tbody.appendChild(tr);
                     return;
