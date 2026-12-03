@@ -82,7 +82,7 @@ const semanaFestivo = [
 ig('8. Meta de la semana con lunes festivo sin trabajar = 33,5 h (no 35, no 42)', metaSemanalOrdinaria('2026-10-14'), 33.5);
 ig('9. Semana normal (19-23 oct) = 42 h', metaSemanalOrdinaria('2026-10-21'), 42);
 ig('10. Si se TRABAJÓ el festivo, no se descuenta de la meta', metaSemanalOrdinaria('2026-10-14', ['2026-10-12']), 42);
-ig('11. Festivo en viernes (2026-12-25 es viernes) descuenta 8,0 h', metaSemanalOrdinaria('2026-12-23'), 34);
+ig('11. Festivo en viernes 25-dic-2026 queda en 35 h (regla INDIMON desde dic-2026); antes de dic, viernes descuenta 8,0 h', metaSemanalOrdinaria('2026-12-23'), 35);
 ig('12. Lunes festivo sin trabajar -> Festivo remunerado', esDiaDescansoInferido('2026-10-12', semanaFestivo), true);
 ig('13. Sábado de esa semana festiva (Mar-Vie con registro) -> Descanso remunerado', esDiaDescansoInferido('2026-10-17', semanaFestivo), true);
 ig('14. Semana festiva con el martes sin ningún registro -> NO es descanso', esDiaDescansoInferido('2026-10-17', semanaFestivo.slice(1)), false);
@@ -127,6 +127,21 @@ ig('26. Cali: lunes festivo 12/oct, semana aún sin registros -> Festivo remuner
   const conFalta = [{ fecha: '2026-11-09', tipo_permiso: 'Ausencia injustificada', horas_ordinarias: 0 }];
   chk('I6. Lunes con ausencia injustificada + incapacidad mar-vie -> el sábado NO es descanso (la falta sí lo hace perder)', diasADescontarPorSemana(conFalta) > 0 && esDiaDescansoInferido('2026-11-14', conFalta, undefined, fI) === false);
   chk('I7. Incapacidad del mes anterior que cae en la primera semana del mes también cuenta', fechasIncapacidadDelMes([{ fecha_inicio: '2026-10-30', fecha_fin: '2026-10-30' }], '2026-11').has('2026-10-30'));
+}
+
+// Meta de la semana con festivo (dic-2026, decisión de INDIMON): desde el 1-dic-2026 un festivo descuenta 7 h -> 35 h.
+// Antes (y en semanas con dos festivos) descuenta el horario pactado de ese día.
+{
+  const chk = (nombre, obtenido, esperado) => { const ok = Math.abs(obtenido - esperado) < 1e-9; results.push({ nombre, ok }); console.log(`${ok ? '✅ PASS' : '❌ FAIL'} — ${nombre}${ok ? '' : `  (esperado ${esperado}, obtuvo ${obtenido})`}`); };
+  chk('F1. Semana del martes 8-dic-2026 (festivo): meta 35 h', metaSemanalOrdinaria('2026-12-10', []), 35);
+  chk('F2. Semana del viernes 25-dic-2026 (festivo): meta 35 h (antes 34)', metaSemanalOrdinaria('2026-12-23', []), 35);
+  chk('F3. Semana del lunes 16-nov-2026 (antes de diciembre): sigue en 33,5 h', metaSemanalOrdinaria('2026-11-18', []), 33.5);
+  chk('F4. Semana santa 2028 (jueves 13 y viernes 14 de abril): queda igual, 42 − 8,5 − 8 = 25,5 h', metaSemanalOrdinaria('2028-04-12', []), 25.5);
+  chk('F4b. Semana santa 2027 (lunes San José + jueves + viernes): tres festivos, queda igual = 17 h', metaSemanalOrdinaria('2027-03-24', []), 17);
+  chk('F5. Si trabajó el festivo del 8-dic, la meta es 42 h', metaSemanalOrdinaria('2026-12-10', ['2026-12-08']), 42);
+  chk('F6. Semana sin festivo: 42 h', metaSemanalOrdinaria('2026-12-03', []), 42);
+  const ok7 = etiquetaDescansoRemunerado('2026-12-08', [], false) === 'Festivo remunerado — no se repone ni se alarga la jornada (meta de la semana: 35 h)';
+  results.push({ nombre: 'F7', ok: ok7 }); console.log(`${ok7 ? '✅ PASS' : '❌ FAIL'} — F7. La etiqueta del 8-dic dice "meta de la semana: 35 h"`);
 }
 
 console.log('\n========== RESUMEN ==========');

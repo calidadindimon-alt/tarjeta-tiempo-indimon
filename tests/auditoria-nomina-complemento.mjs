@@ -44,6 +44,7 @@ const codigo = [
   bloque('const HORARIO_PACTADO_HORAS = {') + ';',
   bloque('function calcularMinutosTardanza('),
   bloque('function esDiaFestivo('), bloque('function esDominicalOFestivo('), bloque('function getRangoSemana('),
+  "const FECHA_INICIO_META_FESTIVO_35 = '2026-12-01'; const HORAS_DESCUENTO_FESTIVO = 7;",
   bloque('function metaSemanalOrdinaria('),
   linea('const FECHA_INICIO_APROBACION_EXTRAS ='),
   bloque('function estadoExtras('), bloque('function extrasPagables('),
