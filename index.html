@@ -6927,6 +6927,28 @@
             const d = new Date(getTodayStr() + 'T12:00:00'); d.setDate(d.getDate() - DIAS_CORRECCION_SUPERVISOR);
             return (fecha || '') >= d.toLocaleDateString('en-CA');
         }
+        // Aprobar por revisar (dic-2026, opción A): misma ventana de 45 días que muestra la pestaña Revisión (las reglas la validan igual).
+        function puedeAprobarRevisionSupervisor(fecha) {
+            const d = new Date(getTodayStr() + 'T12:00:00'); d.setDate(d.getDate() - 45);
+            return (fecha || '') >= d.toLocaleDateString('en-CA');
+        }
+        function datosAprobacionRevisionSupervisor() {
+            return { estado: 'completado', nota_revision: null, revision_aprobada_por_supervisor: { uid: auth.currentUser.uid, nombre: supPerfil?.nombre || '', en: new Date().toISOString() }, revision_aprobada_en: new Date().toISOString() };
+        }
+        // "Salida declarada": el colaborador ya puso la salida y las horas están calculadas; el supervisor solo confirma.
+        async function supAprobarRevisionDeclarada(ruta, btn) {
+            const partes = ruta.split('/');
+            const textoOriginal = btn.innerHTML;
+            btn.disabled = true; btn.innerHTML = '<i class="ph-bold ph-spinner animate-spin"></i> Aprobando…';
+            try {
+                await updateDoc(doc(db, 'empleados', partes[1], 'registros', partes[3]), datosAprobacionRevisionSupervisor());
+                registrarAuditoria('Aprobar día por revisar (supervisor)', `CC ${partes[1]} · ${partes[3]} · ${supPerfil?.nombre || ''}`);
+            } catch (e) {
+                console.error(e);
+                btn.disabled = false; btn.innerHTML = textoOriginal;
+                UI.showAlert("Error", "No se pudo aprobar el día. Revisa tu conexión o avísale a SSTA.", "error");
+            }
+        }
         // Tope de horas ordinarias del día con los días de esa semana que el supervisor puede ver (los de sus obras).
         function topeOrdinarioDiaSupervisor(cedula, fecha) {
             const [lunes, domingo] = getRangoSemana(fecha);
@@ -7150,7 +7172,7 @@
                     }
                 }
             } else if (supVista === 'revision') {
-                html += `<p class="text-xs text-slate-500 px-1">Días de tus obras que quedaron <b>para revisión de SSTA</b> (últimos 45 días). Tú no los apruebas: si sabes que la persona sí estaba en la obra, avísale a SSTA.</p>`;
+                html += `<p class="text-xs text-slate-500 px-1">Días de tus obras que quedaron <b>por revisar</b> (últimos 45 días). Tú los apruebas si la persona sí trabajó: en <b>salida olvidada</b> pones la hora de salida y apruebas; en <b>salida declarada</b> apruebas tal cual. Los de <b>fuera de la geocerca</b> los revisa SSTA.</p>`;
                 if (!porRevisarSup.length) html += tarjeta('<p class="text-sm text-emerald-700">✔ No hay días por revisar en tus obras.</p>');
                 const ETQ = { olvido: ['Salida olvidada', 'bg-amber-100 text-amber-800'], declarada: ['Salida declarada', 'bg-blue-100 text-blue-800'], geocerca: ['Marcó lejos de la obra', 'bg-rose-100 text-rose-700'] };
                 (supPerfil.obras || []).slice().sort().forEach(obra => {
@@ -7159,10 +7181,14 @@
                     html += tarjeta(`<p class="font-bold text-slate-800 mb-1 flex items-center gap-2"><i class="ph-fill ph-buildings text-blue-600"></i>${escapeHtml(obra)} <span class="font-normal text-slate-500 text-xs whitespace-nowrap">· ${rs.length}</span></p>` + rs.map(r => {
                         const cat = categoriaRevision(r);
                         const impreciso = cat === 'geocerca' && /GPS impreciso/.test(r.nota_revision || '');
+                        const aprobableSup = cat !== 'geocerca' && puedeAprobarRevisionSupervisor(r.fecha || r.id);
+                        const botonesSup = !aprobableSup ? '' : cat === 'olvido'
+                            ? `<button type="button" class="btn-sup-corr-rev btn-touch mt-2 bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold" data-cedula="${escapeHtml(r.ref.parent.parent.id)}" data-fecha="${escapeHtml(r.fecha || r.id)}">✏️ Poner la salida y aprobar</button>`
+                            : `<button type="button" class="btn-sup-aprobar-rev btn-touch mt-2 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold" data-ruta="${escapeHtml(ruta(r))}">✔ Aprobar</button>`;
                         return `<div class="py-2 border-t border-slate-100 first:border-0"><p class="text-sm text-slate-800"><b>${nombre(r)}</b> <span class="text-[10px] text-slate-500">${escapeHtml(diaCortoEs(r.fecha || r.id))}</span></p>
                             <p class="mt-0.5"><span class="text-[10px] font-bold rounded-full px-2 py-0.5 ${ETQ[cat][1]}">${ETQ[cat][0]}</span>${impreciso ? ' <span class="text-[10px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-800">GPS impreciso</span>' : ''}</p>
                             <p class="text-[11px] text-slate-600 mt-1">Entró ${escapeHtml(r.entrada || '—')} · salió ${escapeHtml(r.salida || '—')}</p>
-                            <p class="text-[11px] text-slate-500">${escapeHtml(r.nota_revision || '')}</p></div>`;
+                            <p class="text-[11px] text-slate-500">${escapeHtml(r.nota_revision || '')}</p>${botonesSup}</div>`;
                     }).join(''));
                 });
             } else if (supVista === 'obras') {
@@ -7351,6 +7377,8 @@
             const hq = e.target.closest('.btn-sup-hd-quitar'); if (hq) return supQuitarHoraDia(hq.dataset);
             if (e.target.closest('#btn-sup-crear-obra')) return supCrearObra();
             const ed = e.target.closest('.btn-sup-editar'); if (ed) return abrirEditarRegistro(ed.dataset.cedula, ed.dataset.fecha, true);
+            const cr = e.target.closest('.btn-sup-corr-rev'); if (cr) return abrirEditarRegistro(cr.dataset.cedula, cr.dataset.fecha, true, true);
+            const ar = e.target.closest('.btn-sup-aprobar-rev'); if (ar) return supAprobarRevisionDeclarada(ar.dataset.ruta, ar);
             const b = e.target.closest('.btn-sup-vb, .btn-sup-no'); if (!b) return;
             const rutas = (b.dataset.rutas || '').split(',').filter(Boolean);
             const estado = b.classList.contains('btn-sup-vb') ? 'aprobada' : 'no_autorizada';
@@ -11482,13 +11510,14 @@
 
         // modoSupervisor (dic-2026): el supervisor corrige solo entrada/salida/almuerzo de un día cerrado de su obra
         // (últimos DIAS_CORRECCION_SUPERVISOR días). No cambia obra, cliente, quién autoriza ni el estado del día.
-        async function abrirEditarRegistro(cedula, fecha, modoSupervisor = false) {
+        async function abrirEditarRegistro(cedula, fecha, modoSupervisor = false, modoRevision = false) {
             try {
                 const snap = await getDoc(doc(db, 'empleados', cedula, 'registros', fecha));
                 if (!snap.exists()) return UI.showAlert("No encontrado", "Este registro ya no existe (puede que lo hayan borrado).", "error");
                 const d = snap.data();
-                if (modoSupervisor && (d.estado !== 'completado' || !puedeCorregirSupervisor(fecha))) return UI.showAlert("No se puede corregir", `Solo puedes corregir días ya cerrados de los últimos ${DIAS_CORRECCION_SUPERVISOR} días. Para este, avísale a SSTA.`, "error");
-                editarRegistroActual = { cedula, fecha, modoSupervisor, obra: d.obra || '', cliente: d.cliente || '', autoriza: d.autoriza || '', entrada_temprana_autorizada: !!d.entrada_temprana_autorizada, salidas_permiso: d.salidas_permiso || null, extD: d.horas_extras_diurnas || 0, extN: d.horas_extras_nocturnas || 0, extras_estado: d.extras_estado || null,
+                if (modoRevision && (d.estado !== 'requiere_revision_admin' || categoriaRevision(d) === 'geocerca' || !puedeAprobarRevisionSupervisor(fecha))) return UI.showAlert("No se puede aprobar", "Este día ya no está por revisar, es de fuera de la geocerca o pasó de 45 días. Para este, avísale a SSTA.", "error");
+                if (modoSupervisor && !modoRevision && (d.estado !== 'completado' || !puedeCorregirSupervisor(fecha))) return UI.showAlert("No se puede corregir", `Solo puedes corregir días ya cerrados de los últimos ${DIAS_CORRECCION_SUPERVISOR} días. Para este, avísale a SSTA.`, "error");
+                editarRegistroActual = { cedula, fecha, modoSupervisor, modoRevision, obra: d.obra || '', cliente: d.cliente || '', autoriza: d.autoriza || '', entrada_temprana_autorizada: !!d.entrada_temprana_autorizada, salidas_permiso: d.salidas_permiso || null, extD: d.horas_extras_diurnas || 0, extN: d.horas_extras_nocturnas || 0, extras_estado: d.extras_estado || null,
                     antes: { entrada: d.entrada || '', salida: d.salida || '', almuerzo_inicio: d.almuerzo_inicio || '', almuerzo_fin: d.almuerzo_fin || '', almuerzo_omitido: !!d.almuerzo_omitido } };
                 ['editar-registro-bloque-obra', 'editar-registro-bloque-cliente'].forEach(id => document.getElementById(id).classList.toggle('hidden', modoSupervisor));
                 document.getElementById('editar-registro-aviso-sup').classList.toggle('hidden', !modoSupervisor);
@@ -11592,6 +11621,21 @@
                 // vuelven a "por aprobar": así aparecen en "Extras por aprobar" y RRHH aprueba la cifra nueva (nov-2026).
                 const extrasCambian = Math.abs(editarRegistroActual.extD - calc.extD) >= 0.005 || Math.abs(editarRegistroActual.extN - calc.extN) >= 0.005;
                 if (calc.extD + calc.extN > 0 && fecha >= FECHA_INICIO_APROBACION_EXTRAS && (extrasCambian || !editarRegistroActual.extras_estado)) datosNuevos.extras_estado = 'por_aprobar';
+                if (editarRegistroActual.modoRevision) {
+                    const aprob = { ...datosAprobacionRevisionSupervisor(), ...(datosNuevos.extras_estado ? { extras_estado: datosNuevos.extras_estado } : {}) };
+                    await updateDoc(doc(db, 'empleados', cedula, 'registros', fecha), {
+                        entrada, salida, almuerzo_inicio: datosNuevos.almuerzo_inicio, almuerzo_fin: datosNuevos.almuerzo_fin, almuerzo_omitido: almuerzoOmitido,
+                        horas_ordinarias: calc.ord, horas_extras_diurnas: calc.extD, horas_extras_nocturnas: calc.extN, horas_recargo_nocturno: calc.recNoct,
+                        es_dominical_festivo: calc.dominical, horas_dominicales: calc.horas_dominicales, minutos_tarde: calc.minutosTarde,
+                        horas_descuento_tardanza: calc.horasDescontadasTardanza, horas_permiso_turno: calc.horasPermiso || 0,
+                        ...aprob
+                    });
+                    registrarAuditoria('Aprobar día por revisar con salida (supervisor)', `CC ${cedula} · ${fecha} · ${supPerfil?.nombre || ''}: salida ${salida}`);
+                    cerrarEditarRegistro();
+                    if (supCons.mes) cargarConsolidadoSupervisor(supCons.mes);
+                    UI.showAlert("Día aprobado", `El día ${fecha} quedó con ${calc.ord} h ordinarias${calc.extD + calc.extN ? ` y ${Number((calc.extD + calc.extN).toFixed(2))} h extra (quedan por aprobar)` : ''}.`, "success");
+                    return;
+                }
                 if (editarRegistroActual.modoSupervisor) {
                     const a = editarRegistroActual.antes;
                     const sup = {
