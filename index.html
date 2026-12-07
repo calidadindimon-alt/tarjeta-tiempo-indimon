@@ -6932,8 +6932,12 @@
             const d = new Date(getTodayStr() + 'T12:00:00'); d.setDate(d.getDate() - 45);
             return (fecha || '') >= d.toLocaleDateString('en-CA');
         }
-        function datosAprobacionRevisionSupervisor() {
-            return { estado: 'completado', nota_revision: null, revision_aprobada_por_supervisor: { uid: auth.currentUser.uid, nombre: supPerfil?.nombre || '', en: new Date().toISOString() }, revision_aprobada_en: new Date().toISOString() };
+        // Queda el rastro: por qué estaba por revisar (motivo) y el horario que tenía antes de aprobar (antes).
+        function datosAprobacionRevisionSupervisor(r) {
+            const en = new Date().toISOString();
+            return { estado: 'completado', nota_revision: null, revision_aprobada_en: en,
+                revision_aprobada_por_supervisor: { uid: auth.currentUser.uid, nombre: supPerfil?.nombre || '', en,
+                    motivo: String(r?.nota_revision || '').slice(0, 500), antes: `${r?.entrada || '—'}–${r?.salida || '—'}` } };
         }
         // "Salida declarada": el colaborador ya puso la salida y las horas están calculadas; el supervisor solo confirma.
         async function supAprobarRevisionDeclarada(ruta, btn) {
@@ -6941,7 +6945,8 @@
             const textoOriginal = btn.innerHTML;
             btn.disabled = true; btn.innerHTML = '<i class="ph-bold ph-spinner animate-spin"></i> Aprobando…';
             try {
-                await updateDoc(doc(db, 'empleados', partes[1], 'registros', partes[3]), datosAprobacionRevisionSupervisor());
+                const r = [...supRegs.values()].flat().find(x => x.ref.path === ruta);
+                await updateDoc(doc(db, 'empleados', partes[1], 'registros', partes[3]), datosAprobacionRevisionSupervisor(r));
                 registrarAuditoria('Aprobar día por revisar (supervisor)', `CC ${partes[1]} · ${partes[3]} · ${supPerfil?.nombre || ''}`);
             } catch (e) {
                 console.error(e);
@@ -7158,7 +7163,8 @@
                                     ${r.almuerzo_omitido ? '<span class="text-[9px] text-indigo-700 bg-indigo-50 border border-indigo-200 rounded px-1 py-0.5 font-bold">🍽️ Sin almuerzo</span>' : ''}
                                     ${r.tipo_permiso ? `<span class="text-[9px] text-violet-700 bg-violet-50 border border-violet-200 rounded px-1 py-0.5 font-bold">🩺 ${escapeHtml(r.tipo_permiso)}</span>` : ''}
                                     ${(r.salidas_permiso || []).filter(x => x && x.sale).map(x => `<span class="text-[9px] text-violet-700 bg-violet-50 border border-violet-200 rounded px-1 py-0.5 font-bold">${escapeHtml(x.motivo || 'Permiso')} ${escapeHtml(x.sale)}–${x.sin_regreso ? 'no volvió' : escapeHtml(x.vuelve || '…')}</span>`).join('')}
-                                    ${cs ? `<span class="text-[9px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1 py-0.5 font-bold" title="Antes: ${escapeHtml(cs.antes || '')}">✏️ Corregido por ${escapeHtml(cs.nombre || 'supervisor')}</span>` : ''}</div></td>
+                                    ${cs ? `<span class="text-[9px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1 py-0.5 font-bold" title="Antes: ${escapeHtml(cs.antes || '')}">✏️ Corregido por ${escapeHtml(cs.nombre || 'supervisor')}</span>` : ''}
+                                    ${r.revision_aprobada_por_supervisor ? `<span class="text-[9px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-1 py-0.5 font-bold" title="Motivo: ${escapeHtml(r.revision_aprobada_por_supervisor.motivo || '')} · Antes: ${escapeHtml(r.revision_aprobada_por_supervisor.antes || '')}">✔ Aprobado por ${escapeHtml(r.revision_aprobada_por_supervisor.nombre || 'supervisor')}</span>` : ''}</div></td>
                                 <td class="p-2 border-b border-slate-100 text-center text-xs">${r.estado === 'completado'
                                     ? `${r.es_dominical_festivo ? `<span class="font-bold text-rose-700">${n2(r.horas_ordinarias)}h festivo</span>` : `<span class="font-bold text-slate-700">${n2(r.horas_ordinarias)}h Ord.</span>`}
                                        <span class="text-[10px] text-amber-700">+${n2(r.horas_extras_diurnas)}ED</span> <span class="text-[10px] text-indigo-700">+${n2(r.horas_extras_nocturnas)}EN</span> <span class="text-[10px] text-violet-700">+${n2(r.horas_recargo_nocturno)}RN</span>
@@ -7188,7 +7194,7 @@
                         return `<div class="py-2 border-t border-slate-100 first:border-0"><p class="text-sm text-slate-800"><b>${nombre(r)}</b> <span class="text-[10px] text-slate-500">${escapeHtml(diaCortoEs(r.fecha || r.id))}</span></p>
                             <p class="mt-0.5"><span class="text-[10px] font-bold rounded-full px-2 py-0.5 ${ETQ[cat][1]}">${ETQ[cat][0]}</span>${impreciso ? ' <span class="text-[10px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-800">GPS impreciso</span>' : ''}</p>
                             <p class="text-[11px] text-slate-600 mt-1">Entró ${escapeHtml(r.entrada || '—')} · salió ${escapeHtml(r.salida || '—')}</p>
-                            <p class="text-[11px] text-slate-500">${escapeHtml(r.nota_revision || '')}</p>${botonesSup}</div>`;
+                            <p class="text-[11px] text-slate-500">${escapeHtml(notaRevisionCompleta(r))}</p>${botonesSup}</div>`;
                     }).join(''));
                 });
             } else if (supVista === 'obras') {
@@ -9842,7 +9848,18 @@
         // ================================== Registros por revisar (Admin) ==================================
         // Se arman con la consulta propia de los registros por revisar (sin tope, ver startPendientesAdmin) unida a los
         // que ya escucha la tabla del Consolidado; se actualizan solos cuando alguien corrige o aprueba.
+        // Nota del día por revisar; si la entrada fue fuera de la geocerca y la nota no lo dice (p. ej. después olvidó la
+        // salida), se agrega para que quien revisa entienda por qué es "Marcó lejos de la obra".
+        function notaRevisionCompleta(r) {
+            const nota = r.nota_revision || '';
+            if (r.geocerca_entrada_excedida !== true || /geocerca/i.test(nota)) return nota;
+            const m = Number(r.distancia_geocerca_entrada_m);
+            return `La entrada se marcó fuera de la geocerca${m > 0 ? ` (a ${Math.round(m)} m de la obra)` : ''}.${nota ? ' ' + nota : ''}`;
+        }
         function categoriaRevision(r) {
+            // La entrada marcada fuera de la geocerca manda (dic-2026): aunque después olvide o declare la salida, ese día
+            // lo revisa Admin (el supervisor no lo aprueba). Antes quedaba como "salida olvidada/declarada".
+            if (r.geocerca_entrada_excedida === true) return 'geocerca';
             if (r.salida_declarada_por_colaborador) return 'declarada';
             if (/geocerca/i.test(r.nota_revision || '')) return 'geocerca';
             return 'olvido';
@@ -9892,13 +9909,13 @@
                     <div class="ad-obra-gente pt-2 flex flex-col gap-2">` + regsObra.sort((a, b) => (a.fecha || a.id || '').localeCompare(b.fecha || b.id || '')).map(r => {
                     const cat = categoriaRevision(r);
                     const cedula = r.ref.parent.parent.id;
-                    const aprobable = cat !== 'olvido';
+                    const aprobable = cat !== 'olvido' && !!r.salida; // sin salida (p. ej. entrada lejos y luego la olvidó) hay que corregirla primero
                     const ext = (r.horas_extras_diurnas || 0) + (r.horas_extras_nocturnas || 0);
                     const horas = aprobable ? ` · ${textoHorasCorto(r.horas_ordinarias || 0)} ord${ext ? ` + ${textoHorasCorto(ext)} extra` : ''}` : '';
                     return `<div class="border border-slate-200 rounded-xl p-3">
                         <p class="text-sm font-bold text-slate-800">${escapeHtml(r.empleado_nombre || cedula)} <span class="text-[10px] font-bold bg-amber-100 text-amber-800 rounded-full px-2 py-0.5 ml-1">${escapeHtml(r.fecha || r.id)}</span> <span class="ad-chip ${ETIQUETA_REVISION[cat][1]}">${ETIQUETA_REVISION[cat][0]}</span>${cat === 'geocerca' && /GPS impreciso/.test(r.nota_revision || '') ? ' <span class="ad-chip ambar">GPS impreciso</span>' : ''}</p>
                         <p class="text-[11px] text-slate-600">entrada ${escapeHtml(r.entrada || '—')} · salida ${escapeHtml(r.salida || '—')}${horas}</p>
-                        <p class="text-[11px] text-slate-500 mt-1">${escapeHtml(r.nota_revision || '')}</p>
+                        <p class="text-[11px] text-slate-500 mt-1">${escapeHtml(notaRevisionCompleta(r))}</p>
                         <div class="flex gap-2 mt-2">
                             ${aprobable ? `<button type="button" class="btn-aprobar-revision btn-touch bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold" data-cedula="${escapeHtml(cedula)}" data-fecha="${escapeHtml(r.id)}">✔ Aprobar</button>` : ''}
                             <button type="button" class="btn-corregir-revision btn-touch ${aprobable ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-amber-500 hover:bg-amber-600 text-white'} px-3 py-1.5 rounded-lg text-xs font-bold" data-cedula="${escapeHtml(cedula)}" data-fecha="${escapeHtml(r.id)}">${aprobable ? 'Corregir' : 'Corregir salida'}</button>
@@ -11252,6 +11269,7 @@
                             ${avisoRelojSospechoso(r, 'entrada')}
                             ${avisoRelojSospechoso(r, 'salida')}
                             ${r.corregido_supervisor ? `<span class="text-[9px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1 py-0.5 inline-block font-bold" title="Antes: ${escHtml(r.corregido_supervisor.antes || '')} · ${escHtml(fechaHoraPermiso(r.corregido_supervisor.en))}">✏️ Corregido por ${escHtml(r.corregido_supervisor.nombre || 'supervisor')}</span>` : ''}
+                            ${r.revision_aprobada_por_supervisor ? `<span class="text-[9px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-1 py-0.5 inline-block font-bold" title="Motivo: ${escHtml(r.revision_aprobada_por_supervisor.motivo || '')} · Antes: ${escHtml(r.revision_aprobada_por_supervisor.antes || '')} · ${escHtml(fechaHoraPermiso(r.revision_aprobada_por_supervisor.en))}">✔ Aprobado por ${escHtml(r.revision_aprobada_por_supervisor.nombre || 'supervisor')}</span>` : ''}
                             ${r.almuerzo_inicio ? `<span class="text-[9px] text-amber-600 bg-amber-50 rounded px-1 py-0.5 inline-block">Alm: ${escHtml(r.almuerzo_inicio)}-${escHtml(r.almuerzo_fin || '...')}${r.almuerzo_hora_propia ? ' · hora escrita al salir' : r.almuerzo_registrado_al_salir ? ' · anotado al salir' : ''}</span>` : ''}
                             ${r.tipo_permiso ? `<span class="text-[9px] text-violet-700 bg-violet-50 border border-violet-200 rounded px-1 py-0.5 inline-block font-bold" title="${escHtml(r.nota_permiso || '')}">🩺 ${escHtml(r.tipo_permiso)} ${esTipoVariosDias(r.tipo_permiso) ? `(${r.dias_vacaciones_permiso || 0}d)` : `(${r.horas_permiso}h)`}</span>` : ''}
                             ${(r.salidas_permiso || []).filter(p => p && p.sale).map((p, i) => { const dec = r.decisiones_permiso?.[i]; return `<span class="text-[9px] text-violet-700 bg-violet-50 border border-violet-200 rounded px-1 py-0.5 inline-block font-bold" title="Salida dentro del turno${dec ? ' · RRHH: ' + escHtml(DECISIONES_PERMISO[dec.decision]?.texto || dec.decision) : ' · sin decisión de RRHH'}">${infoMotivoPermiso(p.motivo).emoji} ${escHtml(p.motivo || 'Permiso')} ${escHtml(p.sale)}–${p.sin_regreso ? 'no volvió' : escHtml(p.vuelve || '…')}${dec?.decision === 'descuenta' ? ' · se descuenta' : ''}</span>`; }).join('')}
@@ -11517,7 +11535,7 @@
                 const d = snap.data();
                 if (modoRevision && (d.estado !== 'requiere_revision_admin' || categoriaRevision(d) === 'geocerca' || !puedeAprobarRevisionSupervisor(fecha))) return UI.showAlert("No se puede aprobar", "Este día ya no está por revisar, es de fuera de la geocerca o pasó de 45 días. Para este, avísale a SSTA.", "error");
                 if (modoSupervisor && !modoRevision && (d.estado !== 'completado' || !puedeCorregirSupervisor(fecha))) return UI.showAlert("No se puede corregir", `Solo puedes corregir días ya cerrados de los últimos ${DIAS_CORRECCION_SUPERVISOR} días. Para este, avísale a SSTA.`, "error");
-                editarRegistroActual = { cedula, fecha, modoSupervisor, modoRevision, obra: d.obra || '', cliente: d.cliente || '', autoriza: d.autoriza || '', entrada_temprana_autorizada: !!d.entrada_temprana_autorizada, salidas_permiso: d.salidas_permiso || null, extD: d.horas_extras_diurnas || 0, extN: d.horas_extras_nocturnas || 0, extras_estado: d.extras_estado || null,
+                editarRegistroActual = { cedula, fecha, modoSupervisor, modoRevision, motivoRevision: d.nota_revision || '', obra: d.obra || '', cliente: d.cliente || '', autoriza: d.autoriza || '', entrada_temprana_autorizada: !!d.entrada_temprana_autorizada, salidas_permiso: d.salidas_permiso || null, extD: d.horas_extras_diurnas || 0, extN: d.horas_extras_nocturnas || 0, extras_estado: d.extras_estado || null,
                     antes: { entrada: d.entrada || '', salida: d.salida || '', almuerzo_inicio: d.almuerzo_inicio || '', almuerzo_fin: d.almuerzo_fin || '', almuerzo_omitido: !!d.almuerzo_omitido } };
                 ['editar-registro-bloque-obra', 'editar-registro-bloque-cliente'].forEach(id => document.getElementById(id).classList.toggle('hidden', modoSupervisor));
                 document.getElementById('editar-registro-aviso-sup').classList.toggle('hidden', !modoSupervisor);
@@ -11622,7 +11640,7 @@
                 const extrasCambian = Math.abs(editarRegistroActual.extD - calc.extD) >= 0.005 || Math.abs(editarRegistroActual.extN - calc.extN) >= 0.005;
                 if (calc.extD + calc.extN > 0 && fecha >= FECHA_INICIO_APROBACION_EXTRAS && (extrasCambian || !editarRegistroActual.extras_estado)) datosNuevos.extras_estado = 'por_aprobar';
                 if (editarRegistroActual.modoRevision) {
-                    const aprob = { ...datosAprobacionRevisionSupervisor(), ...(datosNuevos.extras_estado ? { extras_estado: datosNuevos.extras_estado } : {}) };
+                    const aprob = { ...datosAprobacionRevisionSupervisor({ nota_revision: editarRegistroActual.motivoRevision, entrada: editarRegistroActual.antes.entrada, salida: editarRegistroActual.antes.salida }), ...(datosNuevos.extras_estado ? { extras_estado: datosNuevos.extras_estado } : {}) };
                     await updateDoc(doc(db, 'empleados', cedula, 'registros', fecha), {
                         entrada, salida, almuerzo_inicio: datosNuevos.almuerzo_inicio, almuerzo_fin: datosNuevos.almuerzo_fin, almuerzo_omitido: almuerzoOmitido,
                         horas_ordinarias: calc.ord, horas_extras_diurnas: calc.extD, horas_extras_nocturnas: calc.extN, horas_recargo_nocturno: calc.recNoct,
