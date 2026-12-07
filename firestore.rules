@@ -217,8 +217,8 @@ service cloud.firestore {
         horasDiaCoherentes() && horasDentroDelTurno(n) && dominicalesCoherentes(n, fecha) &&
         extrasCambiadasVuelvenAPorAprobar() && permisoTurnoSinCambioSiRrhhDecidio();
     }
-    // Si el supervisor también marca tarjeta (la cédula de su ficha de supervisor), sus PROPIOS días no los aprueba, no
-    // los corrige ni les da visto bueno a las extras: eso lo hace Admin/RRHH (dic-2026).
+    // Si el supervisor también marca tarjeta (la cédula de su ficha de supervisor), sus PROPIOS días no los aprueba (por
+    // revisar) ni les corrige el horario: eso lo hace Admin/RRHH (dic-2026). El visto bueno de sus extras sí lo da.
     function noEsSuPropioDia(cedula) {
       return get(/databases/$(database)/documents/supervisores/$(request.auth.uid)).data.get('cedula', '') != cedula;
     }
@@ -507,7 +507,7 @@ service cloud.firestore {
 
         allow update: if esAdmin() ||
           // Supervisor de esa obra: solo su visto bueno de las horas extra, firmado con su propia cuenta.
-          (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) &&
+          (esSupervisorDeObra(resource.data.obra) &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['extras_supervisor']) &&
            request.resource.data.extras_supervisor.uid == request.auth.uid &&
            request.resource.data.extras_supervisor.estado in ['aprobada', 'no_autorizada']) ||

@@ -7040,8 +7040,8 @@
                 ? '<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">✔ Diste visto bueno</span>'
                 : '<span class="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-full px-2 py-0.5">✖ Marcaste no autorizadas</span>';
         }
-        // Si el supervisor también marca tarjeta, sus propios días (misma cédula de su ficha) no los aprueba, no los corrige
-        // ni les da visto bueno a las extras: lo hace RRHH (dic-2026; las reglas de Firestore exigen lo mismo).
+        // Si el supervisor también marca tarjeta, sus propios días (misma cédula de su ficha) no los aprueba (por revisar) ni
+        // les corrige el horario: lo hace RRHH (dic-2026; las reglas de Firestore exigen lo mismo).
         const esDiaPropioSupervisor = (r) => !!supPerfil?.cedula && String(r?.ref?.parent?.parent?.id || r?.cedula || '') === String(supPerfil.cedula);
         const necesitaVistoBueno = (r) => !r.extras_supervisor || Math.abs((r.extras_supervisor.horas || 0) - horasExtraDe(r)) > 0.005;
 
@@ -7056,7 +7056,7 @@
             const hoyRegs = todos.filter(r => (r.fecha || r.id) === hoy);
             const abiertos = todos.filter(r => r.estado === 'activo' && (r.fecha || r.id) < hoy);
             document.getElementById('sup-n-turno').textContent = hoyRegs.filter(r => r.estado === 'activo').length;
-            document.getElementById('sup-n-extras').textContent = textoHorasCorto(extras.filter(r => necesitaVistoBueno(r) && !esDiaPropioSupervisor(r)).reduce((a, r) => a + horasExtraDe(r), 0));
+            document.getElementById('sup-n-extras').textContent = textoHorasCorto(extras.filter(necesitaVistoBueno).reduce((a, r) => a + horasExtraDe(r), 0));
             document.getElementById('sup-n-abiertos').textContent = abiertos.length;
             const porRevisarSup = todos.filter(r => r.estado === 'requiere_revision_admin').sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
             const badgeRev = document.getElementById('sup-n-revision');
@@ -7080,7 +7080,7 @@
                 const porObra = new Map();
                 extras.forEach(r => { const o = r.obra || 'SIN OBRA'; if (!porObra.has(o)) porObra.set(o, []); porObra.get(o).push(r); });
                 [...porObra.entries()].sort((a, b) => a[0].localeCompare(b[0])).forEach(([obra, regs]) => {
-                    const sinRevisar = regs.filter(r => necesitaVistoBueno(r) && !esDiaPropioSupervisor(r));
+                    const sinRevisar = regs.filter(necesitaVistoBueno);
                     let inner = `<div class="flex items-center justify-between gap-2 mb-2"><p class="font-bold text-slate-800 flex items-center gap-2"><i class="ph-fill ph-buildings text-blue-600"></i>${escapeHtml(obra)}</p>
                         ${sinRevisar.length ? boton('btn-sup-vb', `✔ Visto bueno a todo (${textoHorasCorto(sinRevisar.reduce((a, r) => a + horasExtraDe(r), 0))})`, sinRevisar.map(ruta), 'bg-emerald-600 text-white') : ''}</div>`;
                     const porPersona = new Map();
@@ -7091,7 +7091,7 @@
                         rs.forEach(r => {
                             inner += `<div class="flex flex-wrap items-center justify-between gap-2 py-1.5 border-t border-slate-200 first:border-0">
                                 <div class="min-w-0"><p class="text-[11px] text-slate-600">${escapeHtml(diaCortoEs(r.fecha || r.id))} · ${escapeHtml(r.entrada || '—')}–${escapeHtml(r.salida || '—')} · <b>${textoHorasCorto(horasExtraDe(r))} extra</b>${r.extras_motivo ? ` · "${escapeHtml(r.extras_motivo)}"` : ''}</p>${chipVistoBueno(r)}</div>
-                                ${esDiaPropioSupervisor(r) ? '<p class="text-[11px] font-bold text-slate-500"><i class="ph-bold ph-lock-simple"></i> Tus propias extras: las aprueba RRHH.</p>' : `<div class="flex gap-1">${boton('btn-sup-vb', '✔ Sí se trabajaron', [ruta(r)], 'bg-white border border-emerald-300 text-emerald-700')}${boton('btn-sup-no', '✖ No autorizadas', [ruta(r)], 'bg-rose-50 border border-rose-200 text-rose-700')}</div>`}</div>`;
+                                <div class="flex gap-1">${boton('btn-sup-vb', '✔ Sí se trabajaron', [ruta(r)], 'bg-white border border-emerald-300 text-emerald-700')}${boton('btn-sup-no', '✖ No autorizadas', [ruta(r)], 'bg-rose-50 border border-rose-200 text-rose-700')}</div></div>`;
                         });
                         inner += '</div>';
                     });
