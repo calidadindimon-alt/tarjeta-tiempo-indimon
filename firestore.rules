@@ -176,10 +176,17 @@ service cloud.firestore {
              n.get('extras_estado', null) == 'por_aprobar';
     }
     // Datos que solo pone Admin (o la sincronización de un permiso aprobado, que tiene su propia rama más abajo).
+    // Al crear se exige que no vengan (o vengan vacíos); al actualizar, que no cambien. En la actualización se usa una sola
+    // comparación (diff) en vez de un sinCambio por campo, para no pasar el límite de expresiones de Firestore en el
+    // cierre del turno, que es la escritura más grande del colaborador.
     function camposDeAdminSinCambio() {
-      return sinCambio('entrada_temprana_autorizada') && sinCambio('permiso_id') && sinCambio('dias_vacaciones_permiso') &&
-             sinCambio('revision_aprobada_por') && sinCambio('revision_aprobada_en') && sinCambio('extras_supervisor') &&
-             sinCambio('corregido_supervisor');
+      return resource == null
+        ? sinCambio('entrada_temprana_autorizada') && sinCambio('permiso_id') && sinCambio('dias_vacaciones_permiso') &&
+          sinCambio('revision_aprobada_por') && sinCambio('revision_aprobada_en') && sinCambio('extras_supervisor') &&
+          sinCambio('corregido_supervisor') && sinCambio('permiso_remunerado') && sinCambio('revision_aprobada_por_supervisor')
+        : !request.resource.data.diff(resource.data).affectedKeys().hasAny(['entrada_temprana_autorizada', 'permiso_id',
+            'dias_vacaciones_permiso', 'revision_aprobada_por', 'revision_aprobada_en', 'extras_supervisor',
+            'corregido_supervisor', 'permiso_remunerado', 'revision_aprobada_por_supervisor']);
     }
     // SUPERVISOR CORRIGE EL HORARIO (dic-2026): en un día YA CERRADO de su obra y de los últimos 15 días, cambia solo la
     // entrada, la salida y el almuerzo, más las horas que la app recalcula con eso. No cambia la obra, ni el estado (un
