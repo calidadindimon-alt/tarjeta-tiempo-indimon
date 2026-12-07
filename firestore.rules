@@ -199,11 +199,13 @@ service cloud.firestore {
     // Aprobar un día por revisar (dic-2026, opción A): el supervisor de la obra aprueba "salida olvidada" (corrige la
     // salida) y "salida declarada". NO aprueba "fuera de la geocerca" (lo revisa Admin), tampoco si la ENTRADA fue fuera
     // de la geocerca. La app muestra 45 días; aquí 46 para no rechazar el último día por la hora (igual que 15/16 en la
-    // corrección). Firma con su uid y deja el día completado.
-    function revisionSupervisorValida(fecha) {
+    // corrección). Firma con su uid y deja el día completado. Sus PROPIOS días (si también marca tarjeta, con la cédula de
+    // su ficha de supervisor) no los aprueba él: los aprueba Admin/RRHH.
+    function revisionSupervisorValida(cedula, fecha) {
       let n = request.resource.data;
       let nota = resource.data.get('nota_revision', null);
       return fechaValida(fecha) && request.time < tsDeFecha(fecha) + duration.value(46, 'd') &&
+        get(/databases/$(database)/documents/supervisores/$(request.auth.uid)).data.get('cedula', '') != cedula &&
         resource.data.get('estado', null) == 'requiere_revision_admin' && n.get('estado', null) == 'completado' &&
         resource.data.get('geocerca_entrada_excedida', false) != true &&
         (resource.data.get('salida_declarada_por_colaborador', false) == true ||
@@ -507,7 +509,7 @@ service cloud.firestore {
            request.resource.data.extras_supervisor.uid == request.auth.uid &&
            request.resource.data.extras_supervisor.estado in ['aprobada', 'no_autorizada']) ||
           // Supervisor de esa obra: corrige el horario de un día cerrado reciente (ver correccionSupervisorValida).
-          (esSupervisorDeObra(resource.data.obra) && (correccionSupervisorValida(fecha) || revisionSupervisorValida(fecha))) ||
+          (esSupervisorDeObra(resource.data.obra) && (correccionSupervisorValida(fecha) || revisionSupervisorValida(cedula, fecha))) ||
           // "Entendido" en la decisión de RRHH sobre un permiso: solo ese campo, en cualquier día.
           (esColaboradorActivoAutenticado(cedula) &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['decisiones_vistas'])) ||
