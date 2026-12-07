@@ -111,6 +111,9 @@ await caso(C, 'sí marca su entrada (escribe su registro de hoy)', SI, () => set
 
 await caso(C, 'sí sale a una cita y vuelve (salidas_permiso en su registro de hoy)', SI, () => updateDoc(doc(ana, `empleados/111/registros/${HOY}`), { salidas_permiso: [{ motivo: 'Cita médica', sale: '10:00', vuelve: '12:00' }] }));
 await caso(C, 'sí marca "Entendido" en la decisión de RRHH (decisiones_vistas)', SI, () => updateDoc(doc(ana, `empleados/111/registros/${HOY}`), { decisiones_vistas: ['0:descuenta'] }));
+await caso(C, 'NO marca su propio permiso como pagado (permiso_remunerado es de Admin)', NO, () => updateDoc(doc(ana, `empleados/111/registros/${HOY}`), { permiso_remunerado: true }));
+await caso(C, 'NO se pone a sí mismo "Aprobado por" un supervisor', NO, () => updateDoc(doc(ana, `empleados/111/registros/${HOY}`), { revision_aprobada_por_supervisor: { uid: 'sup1', nombre: 'X' } }));
+await caso('Admin', 'Admin sí marca un permiso como pagado', SI, () => updateDoc(doc(admin, 'empleados/111/registros/2026-10-21'), { permiso_remunerado: true }));
 await caso(C, 'NO cambia la decisión de RRHH sobre su permiso', NO, () => updateDoc(doc(ana, `empleados/111/registros/${HOY}`), { 'decisiones_permiso.0': { decision: 'no_descuenta' } }));
 await caso(C, 'NO crea un registro ya con una decisión de RRHH', NO, () => setDoc(doc(ana, `empleados/111/registros/${MANANA}`), { fecha: MANANA, entrada: '07:00', estado: 'activo', horas_ordinarias: 0, decisiones_permiso: { 0: { decision: 'no_descuenta' } } }));
 

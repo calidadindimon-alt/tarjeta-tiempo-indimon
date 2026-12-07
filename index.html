@@ -2105,6 +2105,10 @@
                     <input type="checkbox" id="editar-registro-almuerzo-omitido" class="w-4 h-4 rounded border-slate-300">
                     Trabajó corrido, sin almuerzo (autorizado por producción)
                 </label>
+                <label id="editar-registro-bloque-permiso-pagado" class="hidden flex items-start gap-2 text-xs text-violet-800 bg-violet-50 border border-violet-200 rounded-lg p-2 mt-2">
+                    <input type="checkbox" id="editar-registro-permiso-pagado" class="w-4 h-4 rounded border-violet-300 mt-0.5">
+                    <span><b>El permiso de este día se paga</b> <span id="editar-registro-permiso-texto"></span>. Si se paga, sus horas cuentan para las 42 h de la semana (el domingo o festivo trabajado sale como extra). Si se descuenta o se repone, no cuentan.</span>
+                </label>
             </div>
 
             <p class="text-[10px] text-slate-400 mt-3 mb-1">Al guardar se recalculan las horas automáticamente y el registro queda como "Completado". La ubicación GPS y la foto de verificación (si existen) no se tocan.</p>
@@ -3523,8 +3527,30 @@
             return festivos.length === 1 && festivos[0] >= FECHA_INICIO_META_FESTIVO_35;
         }
 
+        // PERMISO PAGADO CUENTA PARA LAS 42 h (dic-2026, decisión de INDIMON): las horas de un permiso aprobado del día
+        // (tipo_permiso + horas_permiso) cuentan para la meta semanal si el permiso se PAGA: los obligatorios por ley
+        // (cita médica, calamidad, diligencia, obligación escolar…) y los que Admin marque como pagados
+        // (permiso_remunerado). Los que se descuentan o se reponen no cuentan. Así, quien tuvo un permiso pagado y
+        // trabaja el domingo no "completa" la semana con el domingo: esas horas salen como extra.
+        const TIPOS_PERMISO_LEY_MANUAL = ['Cita médica', 'Calamidad doméstica', 'Diligencia judicial', 'Obligación escolar'];
+        function permisoEsDeLey(tipo) {
+            return TIPOS_PERMISO_LEY_MANUAL.includes(tipo) || (typeof infoTipoPermiso === 'function' && infoTipoPermiso(tipo)?.grupo === 'ley');
+        }
+        function permisoDelDiaSePuedePagar(r) {
+            return !!(r && r.tipo_permiso && (Number(r.horas_permiso) || 0) > 0 && r.tipo_permiso !== 'Vacaciones' && !esAusenciaSinHoras(r.tipo_permiso));
+        }
+        function horasPermisoPagadoDia(r) {
+            if (!permisoDelDiaSePuedePagar(r)) return 0;
+            const pagado = r.permiso_remunerado === true || (r.permiso_remunerado == null && permisoEsDeLey(r.tipo_permiso));
+            return pagado ? Number(r.horas_permiso) || 0 : 0;
+        }
+        // Permiso del día que suma a la meta: la salida a permiso marcada en el turno o el permiso pagado (el mayor, para
+        // no contar dos veces la misma cita si quedó de las dos formas).
+        function horasPermisoParaMeta(r) {
+            return Math.max(r?.horas_permiso_turno || 0, horasPermisoPagadoDia(r));
+        }
         function horasParaMetaSemana(r) {
-            return horasTrabajadasRegistro(r) + (r.horas_permiso_turno || 0);
+            return horasTrabajadasRegistro(r) + horasPermisoParaMeta(r);
         }
 
         // ================================ Aprobación de horas extra (RRHH) ================================
@@ -3618,7 +3644,7 @@
                         // Nota: horas_ordinarias ya NO se reduce por tardanza (ver calcularJornadaDiaria
                         // — la tardanza dejó de descontarse automáticamente del día), así que aquí
                         // horas_ordinarias ya refleja las horas físicamente trabajadas directamente.
-                        total += (d.data().horas_ordinarias || 0) + (d.data().horas_permiso_turno || 0);
+                        total += (d.data().horas_ordinarias || 0) + horasPermisoParaMeta(d.data());
                     }
                 });
                 return { total, fechas };
@@ -6963,7 +6989,7 @@
             vistos.forEach((r, f) => {
                 if (f === fecha || f < lunes || f > domingo || r.estado !== 'completado') return;
                 if (horasTrabajadasRegistro(r) > 0) fechas.push(f);
-                total += (r.horas_ordinarias || 0) + (r.horas_permiso_turno || 0);
+                total += (r.horas_ordinarias || 0) + horasPermisoParaMeta(r);
             });
             return metaSemanalOrdinaria(fecha, [...fechas, fecha]) - total;
         }
@@ -9376,7 +9402,13 @@
             ));
 
             let dias = [];
-            snap.forEach(d => { if (d.data().estado === 'completado' && d.data().entrada && d.data().salida) dias.push({ id: d.id, ref: d.ref, data: d.data() }); });
+            // Días cerrados sin horario (solo un permiso aprobado): no se recalculan, pero su permiso pagado suma a la meta.
+            const soloPermiso = [];
+            snap.forEach(d => {
+                if (d.data().estado !== 'completado') return;
+                if (d.data().entrada && d.data().salida) dias.push({ id: d.id, ref: d.ref, data: d.data() });
+                else if (horasPermisoPagadoDia(d.data()) > 0) soloPermiso.push({ id: d.id, horas: horasPermisoPagadoDia(d.data()) });
+            });
             dias.sort((a, b) => a.id.localeCompare(b.id)); // orden cronológico: lunes primero
 
             // BUG CORREGIDO (auditoría 20/09, ronda 2 — Medio): antes cada día de la semana se escribía
@@ -9392,6 +9424,7 @@
             const items = [];
             const metaSemana = dias.length ? metaSemanalOrdinaria(dias[0].id, dias.map(x => x.id)) : LEY.JORNADA_ORDINARIA_SEMANAL;
             for (const dia of dias) {
+                soloPermiso.filter(p => p.id < dia.id && !p.sumado).forEach(p => { acumulada += p.horas; p.sumado = true; });
                 const topeDia = metaSemana - acumulada;
                 // Un día marcado como Ausencia no debe recalcularse desde su horario — ver
                 // esAusenciaSinHoras() junto a calcularJornadaDiaria(). Sin este chequeo, este mismo
@@ -9431,7 +9464,7 @@
                 const extrasVuelvenAPorAprobar = dia.data.extras_estado === 'aprobada' && cambianExtras;
                 if (cambianExtras && dia.data.extras_estado !== 'por_aprobar' && (extrasVuelvenAPorAprobar || calc.extD + calc.extN > 0)) nuevo.extras_estado = 'por_aprobar';
                 items.push({ id: dia.id, ref: dia.ref, antes: dia.data, nuevo, cambia, extrasVuelvenAPorAprobar });
-                acumulada += calc.ord + (calc.horasPermiso || 0); // el permiso pagado cuenta para la meta de 42 h
+                acumulada += calc.ord + Math.max(calc.horasPermiso || 0, horasPermisoPagadoDia(dia.data)); // el permiso pagado cuenta para la meta de 42 h
             }
             return { items, lunes, domingo };
         }
@@ -11277,7 +11310,7 @@
                             ${r.corregido_supervisor ? `<span class="text-[9px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1 py-0.5 inline-block font-bold" title="Antes: ${escHtml(r.corregido_supervisor.antes || '')} · ${escHtml(fechaHoraPermiso(r.corregido_supervisor.en))}">✏️ Corregido por ${escHtml(r.corregido_supervisor.nombre || 'supervisor')}</span>` : ''}
                             ${r.revision_aprobada_por_supervisor ? `<span class="text-[9px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-1 py-0.5 inline-block font-bold" title="Motivo: ${escHtml(r.revision_aprobada_por_supervisor.motivo || '')} · Antes: ${escHtml(r.revision_aprobada_por_supervisor.antes || '')} · ${escHtml(fechaHoraPermiso(r.revision_aprobada_por_supervisor.en))}">✔ Aprobado por ${escHtml(r.revision_aprobada_por_supervisor.nombre || 'supervisor')}</span>` : ''}
                             ${r.almuerzo_inicio ? `<span class="text-[9px] text-amber-600 bg-amber-50 rounded px-1 py-0.5 inline-block">Alm: ${escHtml(r.almuerzo_inicio)}-${escHtml(r.almuerzo_fin || '...')}${r.almuerzo_hora_propia ? ' · hora escrita al salir' : r.almuerzo_registrado_al_salir ? ' · anotado al salir' : ''}</span>` : ''}
-                            ${r.tipo_permiso ? `<span class="text-[9px] text-violet-700 bg-violet-50 border border-violet-200 rounded px-1 py-0.5 inline-block font-bold" title="${escHtml(r.nota_permiso || '')}">🩺 ${escHtml(r.tipo_permiso)} ${esTipoVariosDias(r.tipo_permiso) ? `(${r.dias_vacaciones_permiso || 0}d)` : `(${r.horas_permiso}h)`}</span>` : ''}
+                            ${r.tipo_permiso ? `<span class="text-[9px] text-violet-700 bg-violet-50 border border-violet-200 rounded px-1 py-0.5 inline-block font-bold" title="${escHtml(r.nota_permiso || '')}">🩺 ${escHtml(r.tipo_permiso)} ${esTipoVariosDias(r.tipo_permiso) ? `(${r.dias_vacaciones_permiso || 0}d)` : `(${r.horas_permiso}h)`}${permisoDelDiaSePuedePagar(r) ? (horasPermisoPagadoDia(r) > 0 ? ' · pagado' : ' · no pagado') : ''}</span>` : ''}
                             ${(r.salidas_permiso || []).filter(p => p && p.sale).map((p, i) => { const dec = r.decisiones_permiso?.[i]; return `<span class="text-[9px] text-violet-700 bg-violet-50 border border-violet-200 rounded px-1 py-0.5 inline-block font-bold" title="Salida dentro del turno${dec ? ' · RRHH: ' + escHtml(DECISIONES_PERMISO[dec.decision]?.texto || dec.decision) : ' · sin decisión de RRHH'}">${infoMotivoPermiso(p.motivo).emoji} ${escHtml(p.motivo || 'Permiso')} ${escHtml(p.sale)}–${p.sin_regreso ? 'no volvió' : escHtml(p.vuelve || '…')}${dec?.decision === 'descuenta' ? ' · se descuenta' : ''}</span>`; }).join('')}
                             ${r.almuerzo_omitido ? `<span class="text-[9px] text-indigo-700 bg-indigo-50 border border-indigo-200 rounded px-1 py-0.5 inline-block font-bold" title="Jornada sin almuerzo autorizada por producción. Este día NO tiene descuento de la hora de almuerzo — valida la autorización antes de liquidar.">🍽️ Sin almuerzo (${escHtml(r.almuerzo_omitido_autoriza || '—')})</span>` : ''}
                         </div>
@@ -11556,6 +11589,14 @@
                 document.getElementById('editar-registro-almuerzo-inicio').value = d.almuerzo_inicio || '';
                 document.getElementById('editar-registro-almuerzo-fin').value = d.almuerzo_fin || '';
                 document.getElementById('editar-registro-almuerzo-omitido').checked = !!d.almuerzo_omitido;
+                // Permiso pagado (solo Admin): si el día tiene un permiso aprobado por horas, Admin indica si se paga.
+                const muestraPermiso = !modoSupervisor && permisoDelDiaSePuedePagar(d);
+                document.getElementById('editar-registro-bloque-permiso-pagado').classList.toggle('hidden', !muestraPermiso);
+                document.getElementById('editar-registro-bloque-permiso-pagado').classList.toggle('flex', muestraPermiso);
+                document.getElementById('editar-registro-permiso-pagado').checked = horasPermisoPagadoDia(d) > 0;
+                document.getElementById('editar-registro-permiso-texto').textContent = muestraPermiso ? `(${d.tipo_permiso}, ${d.horas_permiso} h)` : '';
+                editarRegistroActual.muestraPermiso = muestraPermiso;
+                editarRegistroActual.permisoPagadoAntes = horasPermisoPagadoDia(d) > 0;
 
                 const m = document.getElementById('modal-editar-registro');
                 const b = document.getElementById('modal-editar-registro-box');
@@ -11678,13 +11719,23 @@
                     UI.showAlert("Horario corregido", `El día ${fecha} quedó con ${calc.ord} h ordinarias${calc.extD + calc.extN ? ` y ${Number((calc.extD + calc.extN).toFixed(2))} h extra (quedan por aprobar)` : ''}. SSTA verá que lo corregiste tú.`, "success");
                     return;
                 }
+                const permisoPagado = document.getElementById('editar-registro-permiso-pagado').checked;
+                const cambiaPermisoPagado = editarRegistroActual.muestraPermiso && permisoPagado !== editarRegistroActual.permisoPagadoAntes;
+                if (cambiaPermisoPagado) datosNuevos.permiso_remunerado = permisoPagado;
                 if (obraCambio) datosNuevos.cambios_obra = arrayUnion({ hora: getHoraActualStr(), de_obra: editarRegistroActual.obra || '', a_obra: obra, de_autoriza: editarRegistroActual.autoriza || '', a_autoriza: autoriza, por: auth.currentUser?.email || 'admin' });
                 await updateDoc(doc(db, 'empleados', cedula, 'registros', fecha), datosNuevos);
                 registrarAuditoria('Editar registro (Admin)', `CC ${cedula} · ${fecha}: ${obraCambio ? `obra ${editarRegistroActual.obra || '—'} → ${obra}, ` : ''}entrada ${entrada}, salida ${salida}${almuerzoOmitido ? ' · sin almuerzo (autorizado)' : almuerzoInicio ? ` · almuerzo ${almuerzoInicio}-${almuerzoFin}` : ''} → ${calc.ord}h ord., +${calc.extD}h ED, +${calc.extN}h EN`);
 
+                // Si cambió si el permiso se paga, cambia lo que cuenta para las 42 h: se recalcula toda la semana (p. ej. el
+                // domingo trabajado pasa a extra si el permiso se paga).
+                let recalculados = 0;
+                if (cambiaPermisoPagado) {
+                    registrarAuditoria('Permiso pagado (Admin)', `CC ${cedula} · ${fecha}: ${editarRegistroActual.permisoPagadoAntes ? 'pagado' : 'no pagado'} → ${permisoPagado ? 'pagado' : 'no pagado'}`);
+                    try { recalculados = (await recalcularSemana(cedula, fecha)).actualizados; } catch (eRec) { console.error('No se pudo recalcular la semana:', eRec); }
+                }
                 cerrarEditarRegistro();
                 aplicarFiltrosYRenderizar();
-                UI.showAlert("Guardado", `El registro del ${fecha} quedó corregido y recalculado (${calc.ord}h ordinarias). El GPS y la foto de verificación, si existían, no se tocaron.`, "success");
+                UI.showAlert("Guardado", `El registro del ${fecha} quedó corregido y recalculado (${calc.ord}h ordinarias).${cambiaPermisoPagado ? ` El permiso quedó como ${permisoPagado ? 'pagado: cuenta' : 'no pagado: no cuenta'} para las 42 h, y se recalculó la semana (${recalculados} día(s)).` : ''} El GPS y la foto de verificación, si existían, no se tocaron.`, "success");
             } catch (e) {
                 console.error(e);
                 UI.showAlert("Error", "No se pudo guardar el registro editado.", "error");
