@@ -272,6 +272,31 @@ await caso(S, 'NO firma a nombre de otro supervisor', NO, () => updateDoc(doc(su
 await caso(S, 'NO da visto bueno en otra obra', NO, () => updateDoc(doc(sup, 'empleados/222/registros/2026-10-21'), vb('sup1')));
 await caso(S, 'desactivado: NO lee su obra', NO, () => getDocs(query(collectionGroup(supOff, 'registros'), where('obra', '==', 'BODEGA'))));
 await caso(S, 'desactivado: NO da visto bueno', NO, () => updateDoc(doc(supOff, 'empleados/111/registros/2026-10-21'), { extras_supervisor: { estado: 'aprobada', uid: 'sup2' } }));
+// Aprobar días por revisar (dic-2026, opción A): salida olvidada y salida declarada de SU obra; NO geocerca.
+const HACE50 = diaColombia(-50);
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  const pend = (obra, fecha, extra = {}) => ({ fecha, obra, estado: 'requiere_revision_admin', entrada: '07:30', salida: null, almuerzo_inicio: null, almuerzo_fin: null, horas_ordinarias: 0, horas_extras_diurnas: 0, horas_extras_nocturnas: 0, horas_recargo_nocturno: 0, horas_dominicales: 0, es_dominical_festivo: false, ...extra });
+  await setDoc(doc(db, `empleados/444/registros/${HACE3}`), pend('BODEGA', HACE3, { nota_revision: 'Turno quedó abierto 2 días. Las horas NO se calcularon.' }));
+  await setDoc(doc(db, `empleados/555/registros/${HACE3}`), pend('BODEGA', HACE3, { salida: '17:00', horas_ordinarias: 8.5, salida_declarada_por_colaborador: true, nota_revision: 'Salida declarada por el colaborador.' }));
+  await setDoc(doc(db, `empleados/666/registros/${HACE3}`), pend('BODEGA', HACE3, { salida: '17:00', horas_ordinarias: 8.5, nota_revision: 'Marcó la salida a 100 m de la obra (fuera de la geocerca).' }));
+  await setDoc(doc(db, `empleados/777/registros/${HACE50}`), pend('BODEGA', HACE50, { salida: '17:00', horas_ordinarias: 8.5, salida_declarada_por_colaborador: true, nota_revision: 'Salida declarada.' }));
+  await setDoc(doc(db, `empleados/888/registros/${HACE3}`), pend('PLANTA NORTE', HACE3, { salida: '17:00', horas_ordinarias: 8.5, salida_declarada_por_colaborador: true, nota_revision: 'Salida declarada.' }));
+  await setDoc(doc(db, `empleados/999/registros/${HACE3}`), pend('BODEGA', HACE3, { salida: '17:00', horas_ordinarias: 8.5, salida_declarada_por_colaborador: true, nota_revision: 'Salida declarada.' }));
+});
+const aprob = (uid = 'sup1', extra = {}) => ({ estado: 'completado', nota_revision: null, revision_aprobada_por_supervisor: { uid, nombre: 'SUPER UNO', en: '2026-12-06T10:00:00Z' }, revision_aprobada_en: '2026-12-06T10:00:00Z', ...extra });
+await caso(S, 'sí aprueba una salida declarada de su obra', SI, () => updateDoc(doc(sup, `empleados/555/registros/${HACE3}`), aprob()));
+await caso(S, 'sí pone la salida de una salida olvidada de su obra y la aprueba', SI, () => updateDoc(doc(sup, `empleados/444/registros/${HACE3}`), aprob('sup1', { entrada: '07:30', salida: '17:00', almuerzo_inicio: '12:30', almuerzo_fin: '13:30', horas_ordinarias: 8.5, horas_extras_diurnas: 0 })));
+await caso(S, 'NO aprueba fuera de la geocerca', NO, () => updateDoc(doc(sup, `empleados/666/registros/${HACE3}`), aprob()));
+await caso(S, 'NO aprueba con la firma de otro supervisor', NO, () => updateDoc(doc(sup, `empleados/999/registros/${HACE3}`), aprob('otro')));
+await caso(S, 'NO aprueba un día de hace 50 días', NO, () => updateDoc(doc(sup, `empleados/777/registros/${HACE50}`), aprob()));
+await caso(S, 'NO aprueba un día de otra obra', NO, () => updateDoc(doc(sup, `empleados/888/registros/${HACE3}`), aprob()));
+await caso(S, 'NO cambia la obra al aprobar', NO, () => updateDoc(doc(sup, `empleados/999/registros/${HACE3}`), aprob('sup1', { obra: 'PLANTA NORTE' })));
+await caso(S, 'NO pone más horas que las del turno al aprobar', NO, () => updateDoc(doc(sup, `empleados/999/registros/${HACE3}`), aprob('sup1', { horas_ordinarias: 14 })));
+await caso(S, 'NO aprueba extras (queda como estaba)', NO, () => updateDoc(doc(sup, `empleados/999/registros/${HACE3}`), aprob('sup1', { extras_estado: 'aprobada' })));
+await caso(S, 'NO aprueba un día que ya está completado (ni usa la ruta de revisión)', NO, () => updateDoc(doc(sup, 'empleados/111/registros/' + HACE3), aprob()));
+await caso(supOff, 'desactivado: NO aprueba', NO, () => updateDoc(doc(supOff, `empleados/999/registros/${HACE3}`), aprob('sup2')));
+await caso(C, 'colaborador: NO aprueba su propio día por revisar', NO, () => updateDoc(doc(ana, `empleados/111/registros/${HACE3}`), aprob('u111')));
 // Supervisor crea obra y pone geocercas (nov-2026)
 const crearObraSup = (ctx, uid, obraCatalogo, obraPropia) => { const b = writeBatch(ctx); b.update(doc(ctx, 'catalogos/listas'), { obras: arrayUnion(obraCatalogo) }); b.update(doc(ctx, `supervisores/${uid}`), { obras: arrayUnion(obraPropia) }); return b.commit(); };
 await caso(S, 'NO agrega una obra al catálogo sin quedar asignado', NO, () => updateDoc(doc(sup, 'catalogos/listas'), { obras: arrayUnion('OBRA SUELTA') }));

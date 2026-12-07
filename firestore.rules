@@ -196,6 +196,25 @@ service cloud.firestore {
         horasDiaCoherentes() && horasDentroDelTurno(n) && dominicalesCoherentes(n, fecha) &&
         extrasCambiadasVuelvenAPorAprobar() && permisoTurnoSinCambioSiRrhhDecidio();
     }
+    // Aprobar un día por revisar (dic-2026, opción A): el supervisor de la obra aprueba "salida olvidada" (corrige la
+    // salida) y "salida declarada". NO aprueba "fuera de la geocerca" (lo revisa Admin). Ventana de 45 días, como la
+    // pestaña Revisión. Firma con su uid y deja el día completado.
+    function revisionSupervisorValida(fecha) {
+      let n = request.resource.data;
+      let nota = resource.data.get('nota_revision', null);
+      return fechaValida(fecha) && request.time < tsDeFecha(fecha) + duration.value(45, 'd') &&
+        resource.data.get('estado', null) == 'requiere_revision_admin' && n.get('estado', null) == 'completado' &&
+        (resource.data.get('salida_declarada_por_colaborador', false) == true ||
+         !(nota is string && nota.matches('(?i).*geocerca.*'))) &&
+        n.diff(resource.data).affectedKeys().hasOnly(['entrada', 'salida', 'almuerzo_inicio', 'almuerzo_fin', 'almuerzo_omitido',
+          'horas_ordinarias', 'horas_extras_diurnas', 'horas_extras_nocturnas', 'horas_recargo_nocturno', 'es_dominical_festivo',
+          'horas_dominicales', 'minutos_tarde', 'horas_descuento_tardanza', 'horas_permiso_turno', 'extras_estado', 'nota_revision',
+          'estado', 'revision_aprobada_por_supervisor', 'revision_aprobada_en']) &&
+        n.get('revision_aprobada_por_supervisor', {}).get('uid', null) == request.auth.uid &&
+        (sinCambio('extras_estado') || n.get('extras_estado', null) == 'por_aprobar') &&
+        horasDiaCoherentes() && horasDentroDelTurno(n) && dominicalesCoherentes(n, fecha) &&
+        extrasCambiadasVuelvenAPorAprobar() && permisoTurnoSinCambioSiRrhhDecidio();
+    }
     function permisoDelDiaSinCambio() {
       return sinCambio('tipo_permiso') && sinCambio('horas_permiso') && sinCambio('nota_permiso');
     }
@@ -486,7 +505,7 @@ service cloud.firestore {
            request.resource.data.extras_supervisor.uid == request.auth.uid &&
            request.resource.data.extras_supervisor.estado in ['aprobada', 'no_autorizada']) ||
           // Supervisor de esa obra: corrige el horario de un día cerrado reciente (ver correccionSupervisorValida).
-          (esSupervisorDeObra(resource.data.obra) && correccionSupervisorValida(fecha)) ||
+          (esSupervisorDeObra(resource.data.obra) && (correccionSupervisorValida(fecha) || revisionSupervisorValida(fecha))) ||
           // "Entendido" en la decisión de RRHH sobre un permiso: solo ese campo, en cualquier día.
           (esColaboradorActivoAutenticado(cedula) &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['decisiones_vistas'])) ||
