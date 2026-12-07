@@ -298,6 +298,8 @@ await caso(S, 'NO aprueba salida olvidada si la ENTRADA fue fuera de la geocerca
 await caso(S, 'NO aprueba salida declarada si la ENTRADA fue fuera de la geocerca', NO, () => updateDoc(doc(sup, `empleados/1002/registros/${HACE3}`), aprob()));
 await caso(S, 'NO aprueba su PROPIO día por revisar (lo aprueba RRHH)', NO, () => updateDoc(doc(sup, `empleados/5050/registros/${HACE3}`), aprob()));
 await caso(A, 'Admin sí aprueba el día del supervisor', SI, () => updateDoc(doc(admin, `empleados/5050/registros/${HACE3}`), { estado: 'completado', revision_aprobada_por: 'admin@x.com', revision_aprobada_en: '2026-12-07T10:00:00Z' }));
+await caso(S, 'NO corrige el horario de su propio día', NO, () => updateDoc(doc(sup, `empleados/5050/registros/${HACE3}`), corr()));
+await caso(S, 'NO da visto bueno a sus propias extras', NO, () => updateDoc(doc(sup, `empleados/5050/registros/${HACE3}`), vb('sup1')));
 await caso(S, 'sí aprueba el último día de la ventana (hace 45 días)', SI, () => updateDoc(doc(sup, `empleados/1003/registros/${HACE45}`), aprob()));
 await caso(S, 'NO aprueba con la firma de otro supervisor', NO, () => updateDoc(doc(sup, `empleados/999/registros/${HACE3}`), aprob('otro')));
 await caso(S, 'NO aprueba un día de hace 50 días', NO, () => updateDoc(doc(sup, `empleados/777/registros/${HACE50}`), aprob()));

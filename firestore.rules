@@ -199,13 +199,11 @@ service cloud.firestore {
     // Aprobar un día por revisar (dic-2026, opción A): el supervisor de la obra aprueba "salida olvidada" (corrige la
     // salida) y "salida declarada". NO aprueba "fuera de la geocerca" (lo revisa Admin), tampoco si la ENTRADA fue fuera
     // de la geocerca. La app muestra 45 días; aquí 46 para no rechazar el último día por la hora (igual que 15/16 en la
-    // corrección). Firma con su uid y deja el día completado. Sus PROPIOS días (si también marca tarjeta, con la cédula de
-    // su ficha de supervisor) no los aprueba él: los aprueba Admin/RRHH.
-    function revisionSupervisorValida(cedula, fecha) {
+    // corrección). Firma con su uid y deja el día completado.
+    function revisionSupervisorValida(fecha) {
       let n = request.resource.data;
       let nota = resource.data.get('nota_revision', null);
       return fechaValida(fecha) && request.time < tsDeFecha(fecha) + duration.value(46, 'd') &&
-        get(/databases/$(database)/documents/supervisores/$(request.auth.uid)).data.get('cedula', '') != cedula &&
         resource.data.get('estado', null) == 'requiere_revision_admin' && n.get('estado', null) == 'completado' &&
         resource.data.get('geocerca_entrada_excedida', false) != true &&
         (resource.data.get('salida_declarada_por_colaborador', false) == true ||
@@ -218,6 +216,11 @@ service cloud.firestore {
         (sinCambio('extras_estado') || n.get('extras_estado', null) == 'por_aprobar') &&
         horasDiaCoherentes() && horasDentroDelTurno(n) && dominicalesCoherentes(n, fecha) &&
         extrasCambiadasVuelvenAPorAprobar() && permisoTurnoSinCambioSiRrhhDecidio();
+    }
+    // Si el supervisor también marca tarjeta (la cédula de su ficha de supervisor), sus PROPIOS días no los aprueba, no
+    // los corrige ni les da visto bueno a las extras: eso lo hace Admin/RRHH (dic-2026).
+    function noEsSuPropioDia(cedula) {
+      return get(/databases/$(database)/documents/supervisores/$(request.auth.uid)).data.get('cedula', '') != cedula;
     }
     function permisoDelDiaSinCambio() {
       return sinCambio('tipo_permiso') && sinCambio('horas_permiso') && sinCambio('nota_permiso');
@@ -504,12 +507,12 @@ service cloud.firestore {
 
         allow update: if esAdmin() ||
           // Supervisor de esa obra: solo su visto bueno de las horas extra, firmado con su propia cuenta.
-          (esSupervisorDeObra(resource.data.obra) &&
+          (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['extras_supervisor']) &&
            request.resource.data.extras_supervisor.uid == request.auth.uid &&
            request.resource.data.extras_supervisor.estado in ['aprobada', 'no_autorizada']) ||
           // Supervisor de esa obra: corrige el horario de un día cerrado reciente (ver correccionSupervisorValida).
-          (esSupervisorDeObra(resource.data.obra) && (correccionSupervisorValida(fecha) || revisionSupervisorValida(cedula, fecha))) ||
+          (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) && (correccionSupervisorValida(fecha) || revisionSupervisorValida(fecha))) ||
           // "Entendido" en la decisión de RRHH sobre un permiso: solo ese campo, en cualquier día.
           (esColaboradorActivoAutenticado(cedula) &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['decisiones_vistas'])) ||
