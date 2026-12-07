@@ -217,6 +217,11 @@ service cloud.firestore {
         horasDiaCoherentes() && horasDentroDelTurno(n) && dominicalesCoherentes(n, fecha) &&
         extrasCambiadasVuelvenAPorAprobar() && permisoTurnoSinCambioSiRrhhDecidio();
     }
+    // Si el supervisor también marca tarjeta (la cédula de su ficha de supervisor), sus PROPIOS días no los aprueba (por
+    // revisar) ni les corrige el horario: eso lo hace Admin/RRHH (dic-2026). El visto bueno de sus extras sí lo da.
+    function noEsSuPropioDia(cedula) {
+      return get(/databases/$(database)/documents/supervisores/$(request.auth.uid)).data.get('cedula', '') != cedula;
+    }
     function permisoDelDiaSinCambio() {
       return sinCambio('tipo_permiso') && sinCambio('horas_permiso') && sinCambio('nota_permiso');
     }
@@ -507,7 +512,7 @@ service cloud.firestore {
            request.resource.data.extras_supervisor.uid == request.auth.uid &&
            request.resource.data.extras_supervisor.estado in ['aprobada', 'no_autorizada']) ||
           // Supervisor de esa obra: corrige el horario de un día cerrado reciente (ver correccionSupervisorValida).
-          (esSupervisorDeObra(resource.data.obra) && (correccionSupervisorValida(fecha) || revisionSupervisorValida(fecha))) ||
+          (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) && (correccionSupervisorValida(fecha) || revisionSupervisorValida(fecha))) ||
           // "Entendido" en la decisión de RRHH sobre un permiso: solo ese campo, en cualquier día.
           (esColaboradorActivoAutenticado(cedula) &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['decisiones_vistas'])) ||

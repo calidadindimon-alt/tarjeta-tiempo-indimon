@@ -7040,6 +7040,9 @@
                 ? '<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">✔ Diste visto bueno</span>'
                 : '<span class="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-full px-2 py-0.5">✖ Marcaste no autorizadas</span>';
         }
+        // Si el supervisor también marca tarjeta, sus propios días (misma cédula de su ficha) no los aprueba (por revisar) ni
+        // les corrige el horario: lo hace RRHH (dic-2026; las reglas de Firestore exigen lo mismo).
+        const esDiaPropioSupervisor = (r) => !!supPerfil?.cedula && String(r?.ref?.parent?.parent?.id || r?.cedula || '') === String(supPerfil.cedula);
         const necesitaVistoBueno = (r) => !r.extras_supervisor || Math.abs((r.extras_supervisor.horas || 0) - horasExtraDe(r)) > 0.005;
 
         function renderSupervisor() {
@@ -7148,7 +7151,8 @@
                             const cedula = r.ref.parent.parent.id;
                             const tarde = n2(r.minutos_tarde) >= TOLERANCIA_TARDANZA_MIN;
                             const hd = getHorarioDiaObra(r.obra, r.fecha);
-                            const editable = r.estado === 'completado' && puedeCorregirSupervisor(r.fecha);
+                            const propio = esDiaPropioSupervisor(r);
+                            const editable = r.estado === 'completado' && puedeCorregirSupervisor(r.fecha) && !propio;
                             const cs = r.corregido_supervisor;
                             return `<tr class="align-top">
                                 <td class="p-2 border-b border-slate-100"><div class="font-mono font-bold text-slate-700 text-xs">${escapeHtml(r.fecha || r.id)} ${r.es_dominical_festivo ? '<span class="text-[9px] bg-rose-50 text-rose-600 px-1 py-0.5 rounded">DOM/FEST</span>' : ''}</div>
@@ -7173,7 +7177,7 @@
                                     : '<span class="text-[10px] bg-emerald-100 text-emerald-700 px-2 py-1 rounded-full font-bold uppercase">En turno</span>'}</td>
                                 <td class="p-2 border-b border-slate-100 text-center">${editable
                                     ? `<button type="button" class="btn-sup-editar w-8 h-8 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-500 hover:text-white flex items-center justify-center mx-auto" data-cedula="${escapeHtml(cedula)}" data-fecha="${escapeHtml(r.fecha || r.id)}" title="Corregir entrada, salida o almuerzo"><i class="ph-bold ph-pencil-simple-line"></i></button>`
-                                    : `<span class="text-slate-300" title="${r.estado === 'requiere_revision_admin' ? 'Por revisar: lo corrige SSTA' : r.estado === 'activo' ? 'Turno abierto' : `Tiene más de ${DIAS_CORRECCION_SUPERVISOR} días: avísale a SSTA`}"><i class="ph-bold ph-lock-simple"></i></span>`}</td></tr>`;
+                                    : `<span class="text-slate-300" title="${propio ? 'Es tu propio día: lo corrige RRHH' : r.estado === 'requiere_revision_admin' ? 'Por revisar: lo corrige SSTA' : r.estado === 'activo' ? 'Turno abierto' : `Tiene más de ${DIAS_CORRECCION_SUPERVISOR} días: avísale a SSTA`}"><i class="ph-bold ph-lock-simple"></i></span>`}</td></tr>`;
                         }).join('') + '</tbody></table></div>';
                     }
                 }
@@ -7187,8 +7191,10 @@
                     html += tarjeta(`<p class="font-bold text-slate-800 mb-1 flex items-center gap-2"><i class="ph-fill ph-buildings text-blue-600"></i>${escapeHtml(obra)} <span class="font-normal text-slate-500 text-xs whitespace-nowrap">· ${rs.length}</span></p>` + rs.map(r => {
                         const cat = categoriaRevision(r);
                         const impreciso = cat === 'geocerca' && /GPS impreciso/.test(r.nota_revision || '');
-                        const aprobableSup = cat !== 'geocerca' && puedeAprobarRevisionSupervisor(r.fecha || r.id);
-                        const botonesSup = !aprobableSup ? '' : cat === 'olvido'
+                        // Sus propios días (si también marca tarjeta) no los aprueba él: los aprueba RRHH.
+                        const esPropio = esDiaPropioSupervisor(r);
+                        const aprobableSup = cat !== 'geocerca' && !esPropio && puedeAprobarRevisionSupervisor(r.fecha || r.id);
+                        const botonesSup = esPropio ? '<p class="text-[11px] font-bold text-slate-500 mt-1"><i class="ph-bold ph-lock-simple"></i> Es tu propio día: lo aprueba RRHH.</p>' : !aprobableSup ? '' : cat === 'olvido'
                             ? `<button type="button" class="btn-sup-corr-rev btn-touch mt-2 bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold" data-cedula="${escapeHtml(r.ref.parent.parent.id)}" data-fecha="${escapeHtml(r.fecha || r.id)}">✏️ Poner la salida y aprobar</button>`
                             : `<button type="button" class="btn-sup-aprobar-rev btn-touch mt-2 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold" data-ruta="${escapeHtml(ruta(r))}">✔ Aprobar</button>`;
                         return `<div class="py-2 border-t border-slate-100 first:border-0"><p class="text-sm text-slate-800"><b>${nombre(r)}</b> <span class="text-[10px] text-slate-500">${escapeHtml(diaCortoEs(r.fecha || r.id))}</span></p>
@@ -11533,7 +11539,8 @@
                 const snap = await getDoc(doc(db, 'empleados', cedula, 'registros', fecha));
                 if (!snap.exists()) return UI.showAlert("No encontrado", "Este registro ya no existe (puede que lo hayan borrado).", "error");
                 const d = snap.data();
-                if (modoRevision && (d.estado !== 'requiere_revision_admin' || categoriaRevision(d) === 'geocerca' || !puedeAprobarRevisionSupervisor(fecha))) return UI.showAlert("No se puede aprobar", "Este día ya no está por revisar, es de fuera de la geocerca o pasó de 45 días. Para este, avísale a SSTA.", "error");
+                if (modoRevision && (d.estado !== 'requiere_revision_admin' || categoriaRevision(d) === 'geocerca' || !puedeAprobarRevisionSupervisor(fecha) || String(cedula) === String(supPerfil?.cedula || ''))) return UI.showAlert("No se puede aprobar", "Este día ya no está por revisar, es de fuera de la geocerca, pasó de 45 días o es tu propio día. Para este, avísale a RRHH.", "error");
+                if (modoSupervisor && String(cedula) === String(supPerfil?.cedula || '')) return UI.showAlert("Es tu propio día", "Tus propios días los corrige y aprueba RRHH.", "error");
                 if (modoSupervisor && !modoRevision && (d.estado !== 'completado' || !puedeCorregirSupervisor(fecha))) return UI.showAlert("No se puede corregir", `Solo puedes corregir días ya cerrados de los últimos ${DIAS_CORRECCION_SUPERVISOR} días. Para este, avísale a SSTA.`, "error");
                 editarRegistroActual = { cedula, fecha, modoSupervisor, modoRevision, motivoRevision: d.nota_revision || '', obra: d.obra || '', cliente: d.cliente || '', autoriza: d.autoriza || '', entrada_temprana_autorizada: !!d.entrada_temprana_autorizada, salidas_permiso: d.salidas_permiso || null, extD: d.horas_extras_diurnas || 0, extN: d.horas_extras_nocturnas || 0, extras_estado: d.extras_estado || null,
                     antes: { entrada: d.entrada || '', salida: d.salida || '', almuerzo_inicio: d.almuerzo_inicio || '', almuerzo_fin: d.almuerzo_fin || '', almuerzo_omitido: !!d.almuerzo_omitido } };
