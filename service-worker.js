@@ -12,7 +12,7 @@
 
 // IMPORTANTE: sube este número (v2 → v3 → ...) cada vez que cambies ALGO de este archivo.
 // Cambiar el nombre es lo que obliga al navegador a tratar esto como un service worker nuevo.
-const CACHE_NAME = 'indimon-estaticos-v5';
+const CACHE_NAME = 'indimon-estaticos-v6';
 
 // Cuánto se espera a internet para abrir la app antes de usar la copia guardada en el celular (ver 'fetch').
 const ESPERA_RED_MS = 3000;
