@@ -14109,8 +14109,13 @@
             }
         }
 
+        // ¿Ya tiene las 4 firmas? (puede no estar "aprobado" si la última firma se guardó pero la aprobación no alcanzó a
+        // guardarse, p. ej. se cayó la señal justo después de firmar: ver confirmarFirmaStandalone y completarAprobacionPermiso).
+        function permisoConLas4Firmas(p) {
+            return SIGNANTES.every(s => p?.firmantes?.[s.key]?.firmado);
+        }
         function estaVencido(p) {
-            if (p.estado === 'aprobado') return false;
+            if (p.estado === 'aprobado' || permisoConLas4Firmas(p)) return false;
             const dias = catalogosCache.dias_vencimiento_permiso || 5;
             const creado = new Date(p.creado_en);
             if (isNaN(creado.getTime())) return false;
@@ -14176,7 +14181,10 @@
                 const aprobado = p.estado === 'aprobado';
                 const vencido = estaVencido(p);
                 let badge;
-                if (aprobado) {
+                const sinCompletar = !aprobado && firmados === SIGNANTES.length;
+                if (sinCompletar) {
+                    badge = `<span class="text-[10px] font-bold uppercase bg-amber-100 text-amber-800 px-2 py-1 rounded-full flex items-center gap-1 flex-shrink-0"><i class="ph-bold ph-seal-warning"></i> 4/4 firmas · falta aprobar</span>`;
+                } else if (aprobado) {
                     badge = `<span class="text-[10px] font-bold uppercase bg-emerald-100 text-emerald-700 px-2 py-1 rounded-full flex items-center gap-1 flex-shrink-0"><i class="ph-bold ph-check-circle"></i> Aprobado</span>`;
                 } else if (vencido) {
                     badge = `<span class="text-[10px] font-bold uppercase bg-rose-100 text-rose-700 px-2 py-1 rounded-full flex items-center gap-1 flex-shrink-0"><i class="ph-bold ph-warning"></i> Vencido (${firmados}/4)</span>`;
@@ -14236,6 +14244,11 @@
                                 <i class="ph-bold ph-envelope-simple"></i> Enviar por correo
                             </button>
                         </div>` : ''}
+                        ${sinCompletar ? `
+                        <p class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 mt-3">Este permiso ya tiene las 4 firmas, pero la aprobación no alcanzó a guardarse (por ejemplo, se cayó la señal justo después de la última firma). Al completarla se aprueba, se avisa a RRHH y pasa a nómina, igual que si se hubiera aprobado al firmar.</p>
+                        <button class="btn-completar-aprobacion-permiso btn-touch w-full mt-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg py-2 flex items-center justify-center gap-1.5" data-id="${escHtml(p.id)}">
+                            <i class="ph-bold ph-check-circle"></i> Completar aprobación (Admin)
+                        </button>` : ''}
                         ${!esTipoVariosDias(p.tipo) ? `
                         <button class="btn-corregir-horario-permiso btn-touch w-full mt-3 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 rounded-lg py-2 flex items-center justify-center gap-1.5" data-id="${escHtml(p.id)}">
                             <i class="ph-bold ph-clock-clockwise"></i> Corregir hora de salida y regreso (Admin)
@@ -14251,6 +14264,13 @@
                 btn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     eliminarPermiso(btn.dataset.id, btn.dataset.trabajador);
+                });
+            });
+
+            cont.querySelectorAll('.btn-completar-aprobacion-permiso').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    completarAprobacionPermiso(btn.dataset.id, btn);
                 });
             });
 
@@ -14328,6 +14348,43 @@
         // firmas ni el estado. Sirve, por ejemplo, para permisos creados antes de que las horas fueran obligatorias.
         // Las horas solicitadas se recalculan con las nuevas horas, se actualiza el registro de nómina de ese día si
         // está vinculado a este permiso y todo queda en la auditoría y en el propio permiso (corregido_por/en).
+        // Permiso con las 4 firmas que quedó sin aprobar: Admin completa la aprobación con los mismos efectos que la
+        // última firma (aviso a RRHH y paso a nómina). Se vuelve a leer dentro de una transacción para no aprobar dos veces.
+        async function completarAprobacionPermiso(permisoId, btn) {
+            if (!(await esSesionAdminActiva())) return UI.showAlert("Solo Admin", "Para completar la aprobación inicia sesión como Admin.", "error");
+            const textoOriginal = btn.innerHTML;
+            btn.disabled = true; btn.innerHTML = '<i class="ph-bold ph-spinner animate-spin"></i> Aprobando…';
+            try {
+                const ref = doc(db, 'permisos', permisoId);
+                let data = null, aprobo = false;
+                await runTransaction(db, async (tx) => {
+                    const snap = await tx.get(ref);
+                    if (!snap.exists()) return;
+                    data = snap.data();
+                    if (data.estado === 'aprobado' || !permisoConLas4Firmas(data)) return;
+                    const cambios = { estado: 'aprobado', aprobado_en: new Date().toISOString() };
+                    tx.update(ref, cambios);
+                    data = { ...data, ...cambios }; aprobo = true;
+                });
+                if (!data) return UI.showAlert("No encontrado", "Esta solicitud ya no existe.", "error");
+                if (!aprobo) {
+                    btn.disabled = false; btn.innerHTML = textoOriginal;
+                    return UI.showAlert("Sin cambios", data.estado === 'aprobado' ? "Este permiso ya estaba aprobado." : "Este permiso todavía no tiene las 4 firmas.", "info");
+                }
+                await enviarNotificacionPermiso(data, permisoId).catch(e => console.error('No se pudo enviar el aviso del permiso:', e));
+                const enNomina = await aplicarPermisoAprobado(permisoId, data).catch(e => { console.error('No se pudo pasar el permiso a nómina:', e); return false; });
+                const p = permisosCache.find(x => x.id === permisoId);
+                if (p) Object.assign(p, { estado: 'aprobado', aprobado_en: data.aprobado_en });
+                renderHistorialPermisos();
+                registrarAuditoria('Completar aprobación de permiso (4 firmas)', `${data.trabajador || ''} (ID ${permisoId}) · ${data.tipo || ''} · ${data.fecha || ''}`);
+                UI.showAlert("Permiso aprobado", `El permiso de ${data.trabajador || ''} quedó aprobado${enNomina ? ' y pasó a nómina' : ''}. Se avisó a RRHH.`, "success");
+            } catch (e) {
+                console.error(e);
+                btn.disabled = false; btn.innerHTML = textoOriginal;
+                UI.showAlert("Error", "No se pudo completar la aprobación. Inténtalo de nuevo.", "error");
+            }
+        }
+
         async function corregirHorarioPermiso(permisoId) {
             const p = permisosCache.find(x => x.id === permisoId);
             if (!p) return;
@@ -14719,12 +14776,17 @@
                 const firma = firmarPad.toDataURL();
                 const ref = doc(db, 'permisos', permisoId);
 
-                await updateDoc(ref, {
+                // CORREGIDO (dic-2026): la firma y la aprobación se guardaban en dos pasos. Si la señal se caía justo
+                // después de guardar la última firma, el permiso quedaba con 4/4 firmas pero "pendiente" (y luego
+                // "vencido"). Ahora la firma va dentro de la misma transacción que la aprobación: se guardan las dos o
+                // ninguna. Los que ya quedaron así se arreglan con "Completar aprobación (Admin)".
+                const firmadoEn = new Date().toISOString();
+                const camposFirma = {
                     [`firmantes.${rolKey}.nombre`]: nombre,
                     [`firmantes.${rolKey}.firma`]: firma,
                     [`firmantes.${rolKey}.firmado`]: true,
-                    [`firmantes.${rolKey}.firmado_en`]: new Date().toISOString()
-                });
+                    [`firmantes.${rolKey}.firmado_en`]: firmadoEn
+                };
 
                 // BUG CORREGIDO (auditoría 20/09, H4): antes esto era "leer, decidir, escribir" sin
                 // transacción. Si los últimos 2 firmantes confirmaban casi al mismo instante desde 2
@@ -14742,13 +14804,12 @@
                 const aprobar = (conMarca) => runTransaction(db, async (tx) => {
                     const snap = await tx.get(ref);
                     data = snap.data();
-                    todasFirmadas = SIGNANTES.every(s => data.firmantes?.[s.key]?.firmado);
+                    const firmantes = { ...(data.firmantes || {}), [rolKey]: { ...((data.firmantes || {})[rolKey] || {}), nombre, firma, firmado: true, firmado_en: firmadoEn } };
+                    todasFirmadas = SIGNANTES.every(s => firmantes[s.key]?.firmado);
                     quedoAprobado = todasFirmadas && data.estado !== 'aprobado';
-                    if (quedoAprobado) {
-                        const cambios = conMarca ? { estado: 'aprobado', aprobado_en: new Date().toISOString() } : { estado: 'aprobado' };
-                        tx.update(ref, cambios);
-                        data = { ...data, ...cambios }; // para los efectos que van después de la transacción
-                    }
+                    const cambios = quedoAprobado ? (conMarca ? { estado: 'aprobado', aprobado_en: new Date().toISOString() } : { estado: 'aprobado' }) : {};
+                    tx.update(ref, { ...camposFirma, ...cambios });
+                    data = { ...data, firmantes, ...cambios }; // para los efectos que van después de la transacción
                 });
                 let conMarca = true;
                 try { await aprobar(true); } catch (eMarca) {
