@@ -3182,15 +3182,34 @@
                 const [privadas, publicas] = await Promise.all([getDocs(collection(db, 'empleados')), getDocs(collection(db, 'empleados_publico'))]);
                 const pub = new Map(publicas.docs.map(d => [d.id, d.data()]));
                 let batch = writeBatch(db), n = 0;
+                const reparados = [];
                 for (const d of privadas.docs) {
                     const p = pub.get(d.id);
-                    if (!p) continue; // sin ficha pública = colaborador eliminado: no se recrea
-                    const c = camposPublicosEmpleado(d.data());
-                    if (p.cargo === c.cargo && p.dias_vacaciones_disponibles === c.dias_vacaciones_disponibles) continue;
-                    batch.set(doc(db, 'empleados_publico', d.id), c, { merge: true });
+                    const e = d.data();
+                    const c = camposPublicosEmpleado(e);
+                    if (!p) {
+                        // Sin ficha pública: si fue eliminado (activo:false) no se recrea. Si está ACTIVO es que su ficha
+                        // pública no alcanzó a crearse (dic-2026: aparecía en Admin pero no en el buscador de Mi Tarjeta):
+                        // se repara aquí con su nombre y su PIN, si ya lo tenía.
+                        if (e.activo === false || !e.nombre) continue;
+                        batch.set(doc(db, 'empleados_publico', d.id), { nombre: e.nombre, authUid: e.authUid || null, ...c });
+                        reparados.push(`${e.nombre} (CC ${d.id})`);
+                    } else if (p.nombre !== e.nombre && e.nombre) {
+                        batch.set(doc(db, 'empleados_publico', d.id), { nombre: e.nombre, ...c }, { merge: true });
+                        reparados.push(`${e.nombre} (CC ${d.id}, nombre corregido)`);
+                    } else if (p.cargo === c.cargo && p.dias_vacaciones_disponibles === c.dias_vacaciones_disponibles) {
+                        continue;
+                    } else {
+                        batch.set(doc(db, 'empleados_publico', d.id), c, { merge: true });
+                    }
                     if (++n % 400 === 0) { await batch.commit(); batch = writeBatch(db); }
                 }
                 if (n % 400) await batch.commit();
+                if (reparados.length) {
+                    registrarAuditoria('Reparar ficha pública (buscador de Mi Tarjeta)', reparados.join(' · '));
+                    await cargarListaEmpleadosDatalist().catch(() => {});
+                    if (document.getElementById('lista-colaboradores-admin')?.offsetParent) renderGestionColaboradores();
+                }
             } catch (e) { console.warn('No se pudieron sincronizar las fichas públicas:', e); }
         }
 
@@ -8318,14 +8337,17 @@
                     return UI.showAlert("Ya existe", `Ya hay un colaborador registrado con la cédula ${cedula} (${existing.data().nombre}).`, "error");
                 }
 
-                await setDoc(ref, {
+                // Ficha privada y ficha pública (la del buscador de Mi Tarjeta) en un solo lote: se crean las dos o ninguna.
+                const lote = writeBatch(db);
+                lote.set(ref, {
                     nombre, cargo, tipo_vinculacion: tipoVinculacion,
                     sueldo_base: sueldo ? Number(sueldo) : 1750905,
                     tarifa_hora: tarifaHora ? Number(tarifaHora) : 0,
                     dias_vacaciones_disponibles: diasVacaciones !== '' ? Number(diasVacaciones) : 15,
                     authUid: null
                 });
-                await setDoc(doc(db, 'empleados_publico', cedula), { nombre, authUid: null, ...camposPublicosEmpleado({ cargo, dias_vacaciones_disponibles: diasVacaciones !== '' ? Number(diasVacaciones) : 15 }) });
+                lote.set(doc(db, 'empleados_publico', cedula), { nombre, authUid: null, ...camposPublicosEmpleado({ cargo, dias_vacaciones_disponibles: diasVacaciones !== '' ? Number(diasVacaciones) : 15 }) });
+                await lote.commit();
 
                 document.getElementById('nuevo-colaborador-cedula').value = '';
                 document.getElementById('nuevo-colaborador-nombre').value = '';
@@ -8351,11 +8373,13 @@
             }
         });
 
+        let colaboradoresConFichaPublica = null; // cédulas que aparecen en el buscador de Mi Tarjeta
         async function renderGestionColaboradores() {
             const cont = document.getElementById('lista-colaboradores-admin');
             cont.innerHTML = '<p class="text-xs text-slate-400 text-center py-4">Cargando...</p>';
             try {
-                const snap = await getDocs(collection(db, 'empleados'));
+                const [snap, snapPub] = await Promise.all([getDocs(collection(db, 'empleados')), getDocs(collection(db, 'empleados_publico'))]);
+                colaboradoresConFichaPublica = new Set(snapPub.docs.map(d => d.id));
                 const lista = [];
                 // "Eliminar" ahora marca activo:false en vez de borrar el documento (ver eliminarColaborador
                 // más abajo), así se conserva su historial referenciable. Esta lista de gestión sigue
@@ -8414,6 +8438,7 @@
                             <div>
                                 <p class="text-[9px] font-bold text-slate-400 uppercase">Acceso a "Mi Tarjeta"</p>
                                 <p class="font-semibold ${tieneAcceso ? 'text-emerald-600' : 'text-slate-400'}">${tieneAcceso ? 'PIN configurado' : 'Aún no ha ingresado'}</p>
+                                ${colaboradoresConFichaPublica && !colaboradoresConFichaPublica.has(String(c.cedula)) ? '<p class="font-bold text-rose-600 mt-0.5"><i class="ph-bold ph-warning"></i> No aparece en el buscador de Mi Tarjeta: se repara solo al recargar el panel de Admin.</p>' : ''}
                             </div>
                             <div>
                                 <p class="text-[9px] font-bold text-slate-400 uppercase">Días de vacaciones disponibles</p>
