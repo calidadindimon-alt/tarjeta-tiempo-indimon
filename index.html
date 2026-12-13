@@ -5086,7 +5086,13 @@
         // Cómo: al activarla, el celular crea una llave que solo se usa con la huella o el rostro, y con ella (extensión PRF)
         // se cifra el PIN y se guarda cifrado en este celular. Para entrar, la huella o el rostro desbloquean la llave, se
         // descifra el PIN y se entra igual que siempre (Firebase sigue validando el PIN). Sin la huella el PIN guardado no se
-        // puede leer. El PIN de siempre sigue funcionando. Si el celular no lo soporta (falta PRF), no se ofrece.
+        // puede leer. El PIN de siempre sigue funcionando.
+        // MODO COMPATIBLE (dic-2026): algunos celulares (p. ej. Xiaomi con HyperOS) fallan con "NotReadableError ... credential
+        // manager" al crear la llave con PRF. Entonces se intenta sin PRF (y luego con una llave solo de este celular, que no pasa
+        // por el Gestor de contraseñas de Google). Sin PRF, el PIN se cifra con una clave aleatoria NO exportable guardada en
+        // este navegador (IndexedDB) y solo se usa después de que la huella o el rostro se verifican. Es un poco menos fuerte
+        // que con PRF (alguien con el celular desbloqueado y herramientas de desarrollador podría sacarlo), por eso sigue siendo
+        // solo para el celular personal. Solo se ofrece en CELULARES: en computadores (a veces compartidos) no aparece.
         let ultimoPinFueBiometrico = false;
         const BIO_CLAVE = (c) => `indimon_bio_${c}`;
         const BIO_PREGUNTADO = (c) => `indimon_bio_preguntado_${c}`;
@@ -5094,19 +5100,37 @@
             enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
             dec: (t) => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4)), (ch) => ch.charCodeAt(0))
         };
+        function esCelular() {
+            const ua = navigator.userAgent || '';
+            if (navigator.userAgentData && navigator.userAgentData.mobile === true) return true;
+            return /Android|iPhone|iPad|iPod/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua));
+        }
         async function biometriaSoportada() {
             try {
+                if (!esCelular()) return false; // en computadores (a veces compartidos) no se ofrece
                 if (!window.isSecureContext || !window.PublicKeyCredential || !window.crypto?.subtle) return false;
-                if (!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return false;
-                if (PublicKeyCredential.getClientCapabilities) {
-                    const cap = await PublicKeyCredential.getClientCapabilities();
-                    if (cap && cap['extension:prf'] === false) return false;
-                }
-                return true;
+                return !!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
             } catch (e) { return false; }
         }
+        // Clave del modo compatible: AES no exportable guardada en IndexedDB (el navegador la usa pero no deja leerla).
+        function idbBio(modo, accion) {
+            return new Promise((res, rej) => {
+                const r = indexedDB.open('indimon-bio', 1);
+                r.onupgradeneeded = () => r.result.createObjectStore('llaves');
+                r.onerror = () => rej(r.error);
+                r.onsuccess = () => {
+                    const tx = r.result.transaction('llaves', modo);
+                    const req = accion(tx.objectStore('llaves'));
+                    tx.oncomplete = () => { res(req?.result); r.result.close(); };
+                    tx.onerror = () => { rej(tx.error); r.result.close(); };
+                };
+            });
+        }
         function leerBio(cedula) { try { return JSON.parse(localStorage.getItem(BIO_CLAVE(cedula)) || 'null'); } catch (e) { return null; } }
-        function borrarBio(cedula) { try { localStorage.removeItem(BIO_CLAVE(cedula)); } catch (e) { /* sin almacenamiento */ } }
+        function borrarBio(cedula) {
+            try { localStorage.removeItem(BIO_CLAVE(cedula)); } catch (e) { /* sin almacenamiento */ }
+            idbBio('readwrite', (st) => st.delete(String(cedula))).catch(() => {});
+        }
         async function claveDesdePrf(salida) { return crypto.subtle.importKey('raw', salida, 'AES-GCM', false, ['encrypt', 'decrypt']); }
         async function prfConLlave(idLlave, sal) {
             const a = await navigator.credentials.get({ publicKey: {
@@ -5119,15 +5143,33 @@
         // Paso 1: crear la llave. Algunos celulares (Android) no devuelven aquí la salida PRF: entonces hace falta un segundo
         // toque con la huella (paso 2, prfConLlave), que se pide en un botón aparte para que vaya dentro de un toque de la
         // persona y no choque con la ventana de la huella que se está cerrando.
-        async function crearLlaveBiometrica(nombre) {
-            const sal = crypto.getRandomValues(new Uint8Array(32));
-            const cred = await navigator.credentials.create({ publicKey: {
-                rp: { name: 'Tarjeta de Tiempo INDIMON' },
+        // modo: 'prf' (normal), 'sinprf' (llave de acceso sin PRF) o 'local' (llave solo de este celular, sin pasar por el
+        // Gestor de contraseñas de Google: residentKey 'discouraged').
+        async function crearCredencial(nombre, modo, sal) {
+            return navigator.credentials.create({ publicKey: {
+                rp: { id: window.location.hostname, name: 'Tarjeta de Tiempo INDIMON' },
                 user: { id: crypto.getRandomValues(new Uint8Array(16)), name: nombre, displayName: nombre },
                 challenge: crypto.getRandomValues(new Uint8Array(32)), timeout: 60000,
                 pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-                authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
-                extensions: { prf: { eval: { first: sal } } } } });
+                authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: modo === 'local' ? 'discouraged' : 'preferred', userVerification: 'required' },
+                ...(modo === 'prf' ? { extensions: { prf: { eval: { first: sal } } } } : {}) } });
+        }
+        async function crearLlaveCompatible(nombre) {
+            try { return (await crearCredencial(nombre, 'sinprf')).rawId; } catch (e) {
+                if (e?.name !== 'NotReadableError' && e?.name !== 'NotSupportedError' && e?.name !== 'UnknownError') throw e;
+                return (await crearCredencial(nombre, 'local')).rawId;
+            }
+        }
+        async function guardarPinCompatible(cedula, idLlave, pin) {
+            const clave = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+            await idbBio('readwrite', (st) => st.put(clave, String(cedula)));
+            const iv = crypto.getRandomValues(new Uint8Array(12));
+            const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, clave, new TextEncoder().encode(pin));
+            localStorage.setItem(BIO_CLAVE(cedula), JSON.stringify({ v: 2, modo: 'compatible', id: b64u.enc(idLlave), iv: b64u.enc(iv), ct: b64u.enc(ct), en: new Date().toISOString() }));
+        }
+        async function crearLlaveBiometrica(nombre) {
+            const sal = crypto.getRandomValues(new Uint8Array(32));
+            const cred = await crearCredencial(nombre, 'prf', sal);
             const ext = cred.getClientExtensionResults()?.prf;
             if (ext && ext.enabled === false) throw Object.assign(new Error('Este celular no permite guardar el PIN con la huella.'), { code: 'sin-prf' });
             return { id: cred.rawId, sal, salida: ext?.results?.first || null };
@@ -5140,6 +5182,15 @@
         async function pinConBiometria(cedula) {
             const d = leerBio(cedula);
             if (!d) return null;
+            if (d.modo === 'compatible') {
+                // La huella o el rostro tienen que verificarse; después se usa la clave guardada en este navegador.
+                await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), timeout: 60000,
+                    userVerification: 'required', allowCredentials: [{ type: 'public-key', id: b64u.dec(d.id) }] } });
+                const clave = await idbBio('readonly', (st) => st.get(String(cedula)));
+                if (!clave) throw Object.assign(new Error('Se borraron los datos de la huella en este celular.'), { code: 'sin-clave' });
+                const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u.dec(d.iv) }, clave, b64u.dec(d.ct));
+                return new TextDecoder().decode(pt);
+            }
             const salida = await prfConLlave(b64u.dec(d.id), b64u.dec(d.sal));
             const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u.dec(d.iv) }, await claveDesdePrf(salida), b64u.dec(d.ct));
             return new TextDecoder().decode(pt);
@@ -5151,8 +5202,8 @@
             let preguntado = false;
             try { preguntado = !!localStorage.getItem(BIO_PREGUNTADO(cedula)); localStorage.setItem(BIO_PREGUNTADO(cedula), '1'); } catch (e) { /* sin almacenamiento */ }
             if (preguntado && !pidioActivar) return;
-            const exito = () => {
-                registrarAuditoria('Activar ingreso con huella o rostro', `CC ${cedula}`);
+            const exito = (compatible) => {
+                registrarAuditoria('Activar ingreso con huella o rostro', `CC ${cedula}${compatible ? ' · modo compatible' : ''}`);
                 UI.showAlert('Listo', 'La próxima vez toca "Entrar con huella o rostro".', 'success');
             };
             const fallo = (e) => {
@@ -5164,6 +5215,8 @@
                 UI.showAlert('No se pudo activar', `${motivo} Sigue entrando con tu PIN; puedes intentarlo otra vez marcando "Activar huella o rostro en este celular" al entrar.`, 'info');
             };
             UI.showConfirm('¿Entrar con tu huella o rostro?', 'La próxima vez entras con la huella o el rostro de este celular, sin escribir el PIN. Tu PIN sigue funcionando. Actívalo solo si este celular es tuyo.', async () => {
+                // Errores del celular con la llave PRF que se resuelven con el modo compatible.
+                const usarCompatible = (e) => e?.code === 'sin-prf' || ['NotReadableError', 'NotSupportedError', 'UnknownError'].includes(e?.name);
                 try {
                     const llave = await crearLlaveBiometrica(nombre);
                     if (llave.salida) { await guardarPinConLlave(cedula, llave.id, llave.sal, llave.salida, pin); return exito(); }
@@ -5173,9 +5226,20 @@
                             const salida = await prfConLlave(llave.id, llave.sal);
                             await guardarPinConLlave(cedula, llave.id, llave.sal, salida, pin);
                             exito();
-                        } catch (e2) { fallo(e2); }
+                        } catch (e2) {
+                            if (!usarCompatible(e2)) return fallo(e2);
+                            // La llave ya existe y la huella ya se verificó al crearla: se guarda en modo compatible.
+                            try { await guardarPinCompatible(cedula, llave.id, pin); exito(true); } catch (e3) { fallo(e3); }
+                        }
                     }, { texto: 'Continuar' }), 350);
-                } catch (e) { fallo(e); }
+                } catch (e) {
+                    if (!usarCompatible(e)) return fallo(e);
+                    try {
+                        const id = await crearLlaveCompatible(nombre);
+                        await guardarPinCompatible(cedula, id, pin);
+                        exito(true);
+                    } catch (e2) { fallo(e2); }
+                }
             }, { texto: 'Activar' });
         }
 
