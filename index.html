@@ -2764,6 +2764,7 @@
                 const btnConfirm = document.getElementById('btn-cc-confirm');
                 const btnCancel = document.getElementById('btn-cc-cancel');
                 btnConfirm.textContent = opts.texto || 'Eliminar';
+                btnCancel.textContent = opts.textoCancelar || 'Cancelar';
                 ['bg-rose-500', 'hover:bg-rose-600'].forEach(c => btnConfirm.classList.toggle(c, !opts.azul));
                 ['bg-blue-600', 'hover:bg-blue-700'].forEach(c => btnConfirm.classList.toggle(c, !!opts.azul));
                 document.getElementById('cc-icono').className = opts.azul
@@ -6014,6 +6015,34 @@
                     if (esAusenciaSinHoras(data.tipo_permiso)) {
                         data.tipo_permiso = null; data.horas_permiso = 0; data.nota_permiso = null;
                     }
+                    // OBRA EQUIVOCADA (dic-2026), antes de la tardanza (que depende del horario de la obra): si el GPS dice que está dentro de la geocerca de OTRA obra (y fuera de la
+                    // que escogió), se le pregunta antes de guardar. Nunca se cambia sola: el colaborador decide y queda anotado.
+                    const obraGps = obraDondeEstaGps(loc);
+                    const elegida = (data.obra || '').trim();
+                    if (obraGps && obraGps.trim().toUpperCase() !== elegida.toUpperCase()) {
+                        const enLaElegida = evaluarGeocerca(elegida, loc);
+                        if (!enLaElegida || enLaElegida.fuera) {
+                            const cambiar = await preguntarObraPorGps(obraGps, elegida);
+                            if (cambiar) {
+                                const cli = clienteDeObraMT(obraGps);
+                                if (!cli) {
+                                    // Nunca ha marcado en esa obra: no sabemos el cliente. Se deja la obra puesta y se le pide
+                                    // escoger el cliente; vuelve a tocar "Entrar" (todavía no se guardó nada).
+                                    const so = document.getElementById('sel-obra'); so.value = obraGps; so.dispatchEvent(new Event('input'));
+                                    const sc = document.getElementById('sel-cliente'); sc.value = ''; sc.dispatchEvent(new Event('input'));
+                                    btn.innerHTML = originalHTML; btn.disabled = false;
+                                    abrirSelectorMT('cliente');
+                                    return;
+                                }
+                                data.obra = obraGps;
+                                data.cliente = cli;
+                                data.obra_corregida_al_marcar = { de: elegida, a: obraGps };
+                                [['sel-obra', obraGps], ['sel-cliente', cli]].filter(([, v]) => v).forEach(([id, v]) => { const c = document.getElementById(id); c.value = v; c.dispatchEvent(new Event('input')); });
+                            } else {
+                                data.obra_gps_sugerida_no_aceptada = obraGps;
+                            }
+                        }
+                    }
                     data.entrada = tTime; data.loc_entrada = loc; data.gps_motivo_entrada = gpsMotivo;
                     data.foto_entrada = selfieUrl; data.estado = 'activo';
                     const evalTardanza = evaluarTardanza(data.obra, tTime, data.fecha);
@@ -6146,7 +6175,7 @@
                             if (fueraSalida) partes.push(`salida a ${textoDistanciaGeocerca(geocercaSalida.distanciaM, geocercaSalida.exactitudM)}`);
                             const radioAviso = (geocercaSalida || {}).radio || radioGeocercaObra(data.obra).radio;
                             const imprecisoGps = (fueraSalida && geocercaSalida.impreciso) || (fueraEntrada && excEntrada > MARGEN_GPS_MAX_M);
-                            const notaGeocerca = `Fuera de la geocerca (${partes.join('; ')}). Radio permitido: ${radioAviso}m (+ hasta ${MARGEN_GPS_MAX_M}m por el margen del GPS).${imprecisoGps ? ' El GPS del celular estaba impreciso: puede que sí estuviera en la obra.' : ''} Las horas sí se calcularon normalmente — verifica que el fichaje sea real antes de liquidar.`;
+                            const notaGeocerca = `Fuera de la geocerca (${partes.join('; ')}). Radio permitido: ${radioAviso}m (+ hasta ${MARGEN_GPS_MAX_M}m por el margen del GPS).${imprecisoGps ? ' El GPS del celular estaba impreciso: puede que sí estuviera en la obra.' : ''}${data.obra_gps_sugerida_no_aceptada ? ` Al entrar, el GPS lo ubicó en la obra ${data.obra_gps_sugerida_no_aceptada} y dejó la que había escogido.` : ''} Las horas sí se calcularon normalmente — verifica que el fichaje sea real antes de liquidar.`;
                             data.nota_revision = data.nota_revision ? `${data.nota_revision} | ${notaGeocerca}` : notaGeocerca;
                             avisoFueraGeocerca = { obra: data.obra, salidaM: fueraSalida ? geocercaSalida.distanciaM : null, entradaM: fueraEntrada ? data.distancia_geocerca_entrada_m : null, impreciso: imprecisoGps };
                         } else {
@@ -7102,6 +7131,26 @@
                     pintarAvisosPermisoMT();
                 } catch (e) { b.disabled = false; mostrarErrorDiagnosticado('visto-permiso', e); }
             }));
+        }
+
+        // Obra cuya geocerca contiene esta ubicación (la de centro más cercano), o null.
+        function obraDondeEstaGps(loc) {
+            if (!loc || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lng))) return null;
+            let mejor = null;
+            for (const obra of Object.keys(catalogosCache.geocercas_obra || {})) {
+                const ev = evaluarGeocerca(obra, loc);
+                if (ev && !ev.fuera && (!mejor || ev.distanciaM < mejor.distanciaM)) mejor = { obra, distanciaM: ev.distanciaM };
+            }
+            return mejor ? mejor.obra : null;
+        }
+        // Al marcar la entrada: "Estás en X, escogiste Y". Resuelve true si cambia a X.
+        function preguntarObraPorGps(obraGps, elegida) {
+            return new Promise((resolve) => {
+                UI.showConfirm('¿Estás en otra obra?',
+                    `Tu ubicación queda dentro de la obra:\n${obraGps}\n\nPero escogiste:\n${elegida || '(ninguna)'}\n\nSi te quedas con la que escogiste, tu día puede quedar "fuera de la geocerca" para revisión.`,
+                    () => resolve(true),
+                    { texto: 'Cambiar a esta obra', azul: true, textoCancelar: 'Dejar la que escogí', alCancelar: () => resolve(false) });
+            });
         }
 
         // ---------- Sugerencia de obra por GPS ----------
