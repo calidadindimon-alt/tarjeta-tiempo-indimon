@@ -6032,12 +6032,26 @@
                                 // Nunca ha marcado en esa obra: no sabemos el cliente. Se deja la obra puesta y se le pide
                                 // escoger el cliente; vuelve a tocar "Entrar" (todavía no se guardó nada).
                                 const so = document.getElementById('sel-obra'); so.value = obraGps; so.dispatchEvent(new Event('input'));
-                                const sc = document.getElementById('sel-cliente'); sc.value = ''; sc.dispatchEvent(new Event('input'));
+                                const sc0 = document.getElementById('sel-cliente'); sc0.value = ''; sc0.dispatchEvent(new Event('input'));
+                                const autObra = autorizaAsignadoObra(obraGps);
+                                if (autObra) { const sa0 = document.getElementById('sel-autoriza'); sa0.value = autObra; sa0.dispatchEvent(new Event('input')); }
+                                obraGpsPendienteMT = { de: elegida, a: obraGps, de_autoriza: data.autoriza || '' };
                                 btn.innerHTML = originalHTML; btn.disabled = false;
-                                setTimeout(() => UI.showAlert('Falta el cliente', `Ya dejamos puesta la obra ${obraGps}: escoge el cliente y vuelve a tocar "Entrar".`, 'info'), 260);
+                                setTimeout(() => UI.showAlert('Falta el cliente', `Ya dejamos puesta la obra ${obraGps}${autObra ? ` y el supervisor ${autObra}` : ''}: escoge el cliente${autObra ? '' : ' y quién autoriza'} y vuelve a tocar "Entrar".`, 'info'), 260);
                                 return;
                             }
-                            const aut = autorizaDeObraMT(obraGps);
+                            // Quién autoriza: el supervisor que Admin asignó a esa obra (Obras y catálogos → Autoriza); si no hay
+                            // uno asignado, el de sus días anteriores en esa obra; si tampoco, se le pide escogerlo.
+                            const aut = autorizaAsignadoObra(obraGps) || autorizaDeObraMT(obraGps);
+                            if (!aut) {
+                                const so = document.getElementById('sel-obra'); so.value = obraGps; so.dispatchEvent(new Event('input'));
+                                const sc = document.getElementById('sel-cliente'); sc.value = cli; sc.dispatchEvent(new Event('input'));
+                                const sa = document.getElementById('sel-autoriza'); sa.value = ''; sa.dispatchEvent(new Event('input'));
+                                btn.innerHTML = originalHTML; btn.disabled = false;
+                                obraGpsPendienteMT = { de: elegida, a: obraGps, de_autoriza: data.autoriza || '' };
+                                setTimeout(() => abrirSelectorMT('autoriza'), 260);
+                                return; // escoge quién autoriza y vuelve a tocar "Entrar" (ya con la obra correcta no se pregunta más)
+                            }
                             data.obra_corregida_al_marcar = { de: elegida, a: obraGps, ...(aut && aut !== data.autoriza ? { de_autoriza: data.autoriza || '', a_autoriza: aut } : {}) };
                             data.obra = obraGps; data.cliente = cli;
                             if (aut) data.autoriza = aut;
@@ -6045,6 +6059,13 @@
                             obraCambiadaPorGps = { de: elegida, a: obraGps };
                         }
                     }
+                    // Volvió a tocar "Entrar" después de escoger cliente/autoriza para la obra que aceptó por GPS: se deja la constancia.
+                    if (!data.obra_corregida_al_marcar && obraGpsPendienteMT && obraGpsPendienteMT.a.trim().toUpperCase() === (data.obra || '').trim().toUpperCase()) {
+                        const p = obraGpsPendienteMT;
+                        data.obra_corregida_al_marcar = { de: p.de, a: p.a, ...(data.autoriza && data.autoriza !== p.de_autoriza ? { de_autoriza: p.de_autoriza, a_autoriza: data.autoriza } : {}) };
+                        obraCambiadaPorGps = { de: p.de, a: p.a };
+                    }
+                    obraGpsPendienteMT = null;
                     data.entrada = tTime; data.loc_entrada = loc; data.gps_motivo_entrada = gpsMotivo;
                     data.foto_entrada = selfieUrl; data.estado = 'activo';
                     const evalTardanza = evaluarTardanza(data.obra, tTime, data.fecha);
@@ -7162,6 +7183,14 @@
                     { texto: 'Cambiar a esta obra', azul: true, textoCancelar: 'Dejar la que escogí', alCancelar: () => resolve(false) });
             });
         }
+        let obraGpsPendienteMT = null; // aceptó la obra del GPS pero falta escoger cliente/autoriza (se completa al volver a tocar Entrar)
+        // Supervisor que autoriza asignado por Admin a la obra (catalogos/listas → autoriza_obra), o ''.
+        function autorizaAsignadoObra(obra) {
+            const mapa = catalogosCache.autoriza_obra || {};
+            const clave = (obra || '').trim().toUpperCase();
+            const k = Object.keys(mapa).find(x => x.trim().toUpperCase() === clave);
+            return k ? String(mapa[k] || '') : '';
+        }
         // Quién autoriza en esa obra según los días anteriores del colaborador ('' si nunca ha marcado ahí).
         function autorizaDeObraMT(obra) {
             const clave = (obra || '').trim().toUpperCase();
@@ -8088,9 +8117,11 @@
                 return `<div class="border ${aviso ? 'border-amber-300 bg-amber-50' : 'border-slate-200'} rounded-xl p-3 flex flex-col gap-2">
                     <div class="min-w-0"><p class="text-sm font-bold text-slate-800">${escapeHtml(obra)}</p>
                     <p class="text-[11px] ${aviso ? 'text-amber-800' : 'text-slate-500'}">${escapeHtml(detalle)}${fueraCatalogo ? ' · ya no está en el catálogo' : ''}</p>
-                    <p class="text-[11px] text-slate-500">${(() => { if (!getGeocercaObra(obra)) return '📍 Sin geocerca'; const r = radioGeocercaObra(obra); return `📍 Geocerca: radio <b>${r.radio} m</b> ${r.propio ? '(propio de esta obra)' : '(el general)'}`; })()}</p></div>
+                    <p class="text-[11px] text-slate-500">${(() => { if (!getGeocercaObra(obra)) return '📍 Sin geocerca'; const r = radioGeocercaObra(obra); return `📍 Geocerca: radio <b>${r.radio} m</b> ${r.propio ? '(propio de esta obra)' : '(el general)'}`; })()}</p>
+                    <p class="text-[11px] text-slate-500">👷 ${autorizaAsignadoObra(obra) ? `Autoriza: <b>${escapeHtml(autorizaAsignadoObra(obra))}</b>` : 'Sin supervisor asignado para autorizar'}</p></div>
                     <div class="flex flex-wrap gap-1">
                         <button type="button" class="btn-editar-horario-obra btn-touch ${aviso ? 'bg-amber-500 hover:bg-amber-600 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'} px-3 py-2 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}">${aviso ? 'Configurar' : 'Horario'}</button>
+                        <button type="button" class="btn-autoriza-obra btn-touch bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}">Autoriza</button>
                         ${getGeocercaObra(obra) ? `<button type="button" class="btn-radio-obra btn-touch bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}">Radio</button>` : ''}
                         <button type="button" class="btn-renombrar-obra btn-touch bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}">Renombrar</button>
                         ${fueraCatalogo
@@ -8106,6 +8137,7 @@
             cont.querySelectorAll('.btn-editar-horario-obra').forEach(btn => btn.addEventListener('click', () => mostrarFormHorarioObra(btn.dataset.obra)));
             cont.querySelectorAll('.btn-renombrar-obra').forEach(btn => btn.addEventListener('click', () => renombrarObra(btn.dataset.obra)));
             cont.querySelectorAll('.btn-radio-obra').forEach(btn => btn.addEventListener('click', () => cambiarRadioObra(btn.dataset.obra)));
+            cont.querySelectorAll('.btn-autoriza-obra').forEach(btn => btn.addEventListener('click', () => cambiarAutorizaObra(btn.dataset.obra)));
             cont.querySelectorAll('.btn-quitar-obra').forEach(btn => btn.addEventListener('click', () => quitarObra(btn.dataset.obra)));
             cont.querySelectorAll('.btn-restaurar-obra').forEach(btn => btn.addEventListener('click', () => restaurarObra(btn.dataset.obra)));
         }
@@ -8131,6 +8163,27 @@
                 snap.forEach(d => encontrados.push({ ref: d.ref, cedula: e.id }));
             }));
             return encontrados;
+        }
+        // Supervisor que autoriza en una obra (solo Admin, dic-2026): si un colaborador marca la entrada en esa obra después
+        // de que el GPS le dijo "¿Estás en otra obra?", queda con este supervisor. Vacío = sin asignar.
+        async function cambiarAutorizaObra(obra) {
+            const lista = (catalogosCache.supervisores || []).map(x => String(x).trim().toUpperCase());
+            const actual = autorizaAsignadoObra(obra);
+            const txt = await UI.showPrompt('Supervisor que autoriza', `${obra}: escribe quién autoriza en esta obra, tal como aparece en la lista de "Autoriza" (${lista.join(', ') || 'sin supervisores'}). Déjalo vacío para quitarlo.`, lista[0] || 'JLAF', { valorInicial: actual });
+            if (txt === null || txt === undefined) return;
+            const valor = String(txt).trim().toUpperCase();
+            if (valor && !lista.includes(valor)) return UI.showAlert('No está en la lista', `"${valor}" no está en la lista de "Autoriza". Agrégalo primero con "+ Supervisor" o escribe uno de: ${lista.join(', ')}.`, 'error');
+            try {
+                const clave = Object.keys(catalogosCache.autoriza_obra || {}).find(x => x.trim().toUpperCase() === obra.trim().toUpperCase()) || obra.trim().toUpperCase();
+                await updateDoc(doc(db, 'catalogos', 'listas'), { [`autoriza_obra.${clave}`]: valor || deleteField() });
+                await cargarCatalogos();
+                registrarAuditoria('Supervisor que autoriza por obra', `${obra}: ${actual || '—'} → ${valor || '—'}`);
+                mostrarListaHorariosObra();
+                UI.showAlert('Guardado', valor ? `En "${obra}" autoriza ${valor}.` : `"${obra}" quedó sin supervisor asignado.`, 'success');
+            } catch (e) {
+                console.error(e);
+                UI.showAlert('Error', 'No se pudo guardar.', 'error');
+            }
         }
         // Radio propio de una obra (solo Admin). Vacío = vuelve a usar el radio general.
         async function cambiarRadioObra(obra) {
