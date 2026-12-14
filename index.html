@@ -2077,6 +2077,10 @@
                 <div id="editar-registro-bloque-obra">
                     <label for="editar-registro-obra" class="text-[10px] font-bold text-slate-500 uppercase">Obra</label>
                     <input type="text" id="editar-registro-obra" list="lista-obras" class="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-sm uppercase focus:ring-2 focus:ring-blue-500 outline-none">
+                    <label id="editar-registro-bloque-sup-aprueba" class="hidden mt-2 items-start gap-2 text-xs text-slate-700 bg-blue-50 border border-blue-200 rounded-xl p-2.5 cursor-pointer">
+                        <input type="checkbox" id="editar-registro-sup-aprueba" class="mt-0.5 w-4 h-4 accent-blue-600">
+                        <span><b>Que lo apruebe el supervisor de la obra.</b> El día sigue en "Por revisar" con la obra corregida y le aparece al supervisor de esa obra para aprobarlo. Si no lo marcas, al guardar el día queda aprobado por ti.</span>
+                    </label>
                 </div>
                 <div id="editar-registro-bloque-cliente" class="space-y-3">
                     <div>
@@ -7589,9 +7593,9 @@
                     }
                 }
             } else if (supVista === 'revision') {
-                html += `<p class="text-xs text-slate-500 px-1">Días de tus obras que quedaron <b>por revisar</b> (últimos 45 días). Tú los apruebas si la persona sí trabajó: en <b>salida olvidada</b> pones la hora de salida y apruebas; en <b>salida declarada</b> apruebas tal cual. Los de <b>fuera de la geocerca</b> los revisa SSTA.</p>`;
+                html += `<p class="text-xs text-slate-500 px-1">Días de tus obras que quedaron <b>por revisar</b> (últimos 45 días). Tú los apruebas si la persona sí trabajó: en <b>salida olvidada</b> pones la hora de salida y apruebas; en <b>salida declarada</b> y <b>SSTA corrigió la obra</b> apruebas tal cual. Los de <b>fuera de la geocerca</b> los revisa SSTA.</p>`;
                 if (!porRevisarSup.length) html += tarjeta('<p class="text-sm text-emerald-700">✔ No hay días por revisar en tus obras.</p>');
-                const ETQ = { olvido: ['Salida olvidada', 'bg-amber-100 text-amber-800'], declarada: ['Salida declarada', 'bg-blue-100 text-blue-800'], geocerca: ['Marcó lejos de la obra', 'bg-rose-100 text-rose-700'] };
+                const ETQ = { olvido: ['Salida olvidada', 'bg-amber-100 text-amber-800'], declarada: ['Salida declarada', 'bg-blue-100 text-blue-800'], geocerca: ['Marcó lejos de la obra', 'bg-rose-100 text-rose-700'], obra: ['SSTA corrigió la obra', 'bg-violet-100 text-violet-800'] };
                 (supPerfil.obras || []).slice().sort().forEach(obra => {
                     const rs = porRevisarSup.filter(r => r.obra === obra);
                     if (!rs.length) return;
@@ -10306,6 +10310,8 @@
             if (r.geocerca_entrada_excedida === true) return 'geocerca';
             if (r.salida_declarada_por_colaborador) return 'declarada';
             if (/geocerca/i.test(r.nota_revision || '')) return 'geocerca';
+            // Admin corrigió la obra y lo dejó para que lo apruebe el supervisor de esa obra (dic-2026).
+            if (r.obra_cambiada_por_admin && r.salida && /SSTA cambió la obra/.test(r.nota_revision || '')) return 'obra';
             return 'olvido';
         }
         function pendientesDeRevision() {
@@ -10492,18 +10498,19 @@
             const grupos = [
                 ['olvido', 'Salida olvidada (sin horas calculadas)'],
                 ['declarada', 'Salida declarada por el colaborador'],
-                ['geocerca', 'Fuera de la geocerca']
+                ['geocerca', 'Fuera de la geocerca'],
+                ['obra', 'Obra corregida']
             ];
             const cont = document.getElementById('por-revisar-lista');
             const htmlPermisos = (pendientesParciales ? AVISO_PENDIENTES_PARCIALES : '') + htmlPermisosPorDecidir();
             if (!pend.length && !htmlPermisos) { cont.innerHTML = '<p class="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3">✔ No hay registros por revisar.</p>'; return; }
             // Una tarjeta plegable por obra (nov-2026), de la que más registros tiene a la que menos; cada registro lleva una
             // etiqueta con su motivo (salida olvidada, salida declarada, fuera de la geocerca). Antes se agrupaba por motivo.
-            const ETIQUETA_REVISION = { olvido: ['Salida olvidada', 'ambar'], declarada: ['Salida declarada', 'azul'], geocerca: ['Fuera de la geocerca', 'rojo'] };
+            const ETIQUETA_REVISION = { olvido: ['Salida olvidada', 'ambar'], declarada: ['Salida declarada', 'azul'], geocerca: ['Fuera de la geocerca', 'rojo'], obra: ['Obra corregida · la aprueba el supervisor', 'morado'] };
             const porObra = new Map();
             pend.forEach(r => { const o = (r.obra || '').trim().toUpperCase() || 'SIN OBRA'; if (!porObra.has(o)) porObra.set(o, []); porObra.get(o).push(r); });
             cont.innerHTML = htmlPermisos + (pend.length ? `<p class="text-[10px] font-bold text-slate-500 uppercase pt-2">Registros de horario por revisar · ${pend.length}</p>` : '') + [...porObra.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).map(([obra, regsObra]) => {
-                const PLURAL_REVISION = { olvido: ['salida olvidada', 'salidas olvidadas'], declarada: ['salida declarada', 'salidas declaradas'], geocerca: ['fuera de la geocerca', 'fuera de la geocerca'] };
+                const PLURAL_REVISION = { olvido: ['salida olvidada', 'salidas olvidadas'], declarada: ['salida declarada', 'salidas declaradas'], geocerca: ['fuera de la geocerca', 'fuera de la geocerca'], obra: ['obra corregida', 'obras corregidas'] };
                 const resumen = grupos.map(([cat]) => { const n = regsObra.filter(r => categoriaRevision(r) === cat).length; return n ? `${n} ${PLURAL_REVISION[cat][n === 1 ? 0 : 1]}` : ''; }).filter(Boolean).join(' · ');
                 const abierta = obrasAbiertasRevision.has(obra) || porObra.size === 1;
                 return `<details class="ad-obra" data-obra-revision="${escapeHtml(obra)}"${abierta ? ' open' : ''}>
@@ -12205,6 +12212,12 @@
                 document.getElementById('editar-registro-permiso-pagado').checked = horasPermisoPagadoDia(d) > 0;
                 document.getElementById('editar-registro-permiso-texto').textContent = muestraPermiso ? `(${d.tipo_permiso}, ${d.horas_permiso} h)` : '';
                 editarRegistroActual.muestraPermiso = muestraPermiso;
+                // Día por revisar con salida (Admin): puede corregir solo la obra y dejar que lo apruebe el supervisor (dic-2026).
+                const ofreceSup = !modoSupervisor && d.estado === 'requiere_revision_admin' && !!d.salida;
+                document.getElementById('editar-registro-bloque-sup-aprueba').classList.toggle('hidden', !ofreceSup);
+                document.getElementById('editar-registro-bloque-sup-aprueba').classList.toggle('flex', ofreceSup);
+                document.getElementById('editar-registro-sup-aprueba').checked = false;
+                Object.assign(editarRegistroActual, { ofreceSup, loc_entrada: d.loc_entrada || null, loc_salida: d.loc_salida || null, salidaDeclarada: !!d.salida_declarada_por_colaborador });
                 editarRegistroActual.permisoPagadoAntes = horasPermisoPagadoDia(d) > 0;
 
                 const m = document.getElementById('modal-editar-registro');
@@ -12331,6 +12344,27 @@
                 const permisoPagado = document.getElementById('editar-registro-permiso-pagado').checked;
                 const cambiaPermisoPagado = editarRegistroActual.muestraPermiso && permisoPagado !== editarRegistroActual.permisoPagadoAntes;
                 if (cambiaPermisoPagado) datosNuevos.permiso_remunerado = permisoPagado;
+                // "Que lo apruebe el supervisor de la obra": sigue por revisar, con la nota y la geocerca de la obra nueva.
+                const paraSupervisor = editarRegistroActual.ofreceSup && document.getElementById('editar-registro-sup-aprueba').checked;
+                const obraAntesEdicion = editarRegistroActual.obra || '—'; // cerrarEditarRegistro() borra editarRegistroActual
+                if (paraSupervisor) {
+                    const res = {
+                        ent: locValida(editarRegistroActual.loc_entrada) ? evaluarGeocerca(obra, editarRegistroActual.loc_entrada) : null,
+                        sal: locValida(editarRegistroActual.loc_salida) ? evaluarGeocerca(obra, editarRegistroActual.loc_salida) : null
+                    };
+                    const fuera = !!((res.ent && res.ent.fuera) || (res.sal && res.sal.fuera));
+                    const resto = (editarRegistroActual.motivoRevision || '').split(' | ').map(x => x.trim())
+                        .filter(x => x && !/^Fuera de la geocerca/i.test(x) && !/^SSTA cambió la obra/i.test(x));
+                    const notaObra = `SSTA cambió la obra de ${editarRegistroActual.obra || '—'} a ${obra}: falta que el supervisor de la obra apruebe el día.`;
+                    Object.assign(datosNuevos, {
+                        estado: 'requiere_revision_admin',
+                        nota_revision: [...resto, notaObra, ...(fuera ? [notaGeocercaRecalculada(res, radioGeocercaObra(obra).radio)] : [])].join(' | '),
+                        geocerca_entrada_excedida: !!(res.ent && res.ent.fuera),
+                        obra_cambiada_por_admin: { de: editarRegistroActual.obra || '', a: obra, por: auth.currentUser?.email || 'admin', en: new Date().toISOString() }
+                    });
+                    if (res.ent) datosNuevos.distancia_geocerca_entrada_m = res.ent.distanciaM;
+                    if (res.sal) datosNuevos.distancia_geocerca_salida_m = res.sal.distanciaM;
+                }
                 if (obraCambio) datosNuevos.cambios_obra = arrayUnion({ hora: getHoraActualStr(), de_obra: editarRegistroActual.obra || '', a_obra: obra, de_autoriza: editarRegistroActual.autoriza || '', a_autoriza: autoriza, por: auth.currentUser?.email || 'admin' });
                 await updateDoc(doc(db, 'empleados', cedula, 'registros', fecha), datosNuevos);
                 registrarAuditoria('Editar registro (Admin)', `CC ${cedula} · ${fecha}: ${obraCambio ? `obra ${editarRegistroActual.obra || '—'} → ${obra}, ` : ''}entrada ${entrada}, salida ${salida}${almuerzoOmitido ? ' · sin almuerzo (autorizado)' : almuerzoInicio ? ` · almuerzo ${almuerzoInicio}-${almuerzoFin}` : ''} → ${calc.ord}h ord., +${calc.extD}h ED, +${calc.extN}h EN`);
@@ -12344,6 +12378,13 @@
                 }
                 cerrarEditarRegistro();
                 aplicarFiltrosYRenderizar();
+                if (paraSupervisor) {
+                    registrarAuditoria('Cambiar obra y pasar al supervisor (Admin)', `CC ${cedula} · ${fecha}: ${obraAntesEdicion} → ${obra}`);
+                    actualizarAvisoPorRevisar();
+                    return UI.showAlert("Pasado al supervisor", datosNuevos.nota_revision.includes('Fuera de la geocerca')
+                        ? `El día ${fecha} quedó en la obra ${obra}, pero sigue fuera de la geocerca de esa obra: lo revisas tú en "Por revisar".`
+                        : `El día ${fecha} quedó en la obra ${obra} y sigue por revisar: le aparece al supervisor de esa obra para aprobarlo.`, "success");
+                }
                 UI.showAlert("Guardado", `El registro del ${fecha} quedó corregido y recalculado (${calc.ord}h ordinarias).${cambiaPermisoPagado ? ` El permiso quedó como ${permisoPagado ? 'pagado: cuenta' : 'no pagado: no cuenta'} para las 42 h, y se recalculó la semana (${recalculados} día(s)).` : ''} El GPS y la foto de verificación, si existían, no se tocaron.`, "success");
             } catch (e) {
                 console.error(e);
