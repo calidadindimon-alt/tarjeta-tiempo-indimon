@@ -2764,6 +2764,7 @@
                 const btnConfirm = document.getElementById('btn-cc-confirm');
                 const btnCancel = document.getElementById('btn-cc-cancel');
                 btnConfirm.textContent = opts.texto || 'Eliminar';
+                btnCancel.textContent = opts.textoCancelar || 'Cancelar';
                 ['bg-rose-500', 'hover:bg-rose-600'].forEach(c => btnConfirm.classList.toggle(c, !opts.azul));
                 ['bg-blue-600', 'hover:bg-blue-700'].forEach(c => btnConfirm.classList.toggle(c, !!opts.azul));
                 document.getElementById('cc-icono').className = opts.azul
@@ -5960,6 +5961,7 @@
                 // Si la salida queda "por revisar" por estar fuera de la geocerca, el aviso al colaborador lo dice así
                 // (antes le mostraba el texto del turno demasiado largo, que no era cierto: sus horas sí se calculan).
                 let avisoFueraGeocerca = null;
+                let obraCambiadaPorGps = null; // la obra se cambió sola por el GPS (ver OBRA POR GPS)
                 if (action === 'in' || (action === 'out' && !salidaSinRegreso) || action === 'permiso_sale' || action === 'permiso_vuelve') {
                     // El GPS se empieza a pedir AQUÍ MISMO, en el instante en que el colaborador tocó
                     // el botón. BUG CORREGIDO: antes se pedía DESPUÉS de la selfie — pero al volver de
@@ -6013,6 +6015,35 @@
                     // en 0 en el próximo recalcularSemana(), quitándole horas que sí trabajó.
                     if (esAusenciaSinHoras(data.tipo_permiso)) {
                         data.tipo_permiso = null; data.horas_permiso = 0; data.nota_permiso = null;
+                    }
+                    // OBRA POR GPS (dic-2026), antes de la tardanza (que depende del horario de la obra): si el GPS lo ubica
+                    // dentro de la geocerca de OTRA obra (y fuera de la que escogió), se le pregunta. Si acepta, el cliente y
+                    // quién autoriza se toman de sus días anteriores en esa obra y queda constancia en obra_corregida_al_marcar
+                    // (Admin y el supervisor ven la etiqueta "Obra por GPS"). Si no acepta, queda obra_gps_sugerida_no_aceptada.
+                    const obraGps = obraDondeEstaGps(loc);
+                    const elegida = (data.obra || '').trim();
+                    if (obraGps && obraGps.trim().toUpperCase() !== elegida.toUpperCase()) {
+                        const enLaElegida = evaluarGeocerca(elegida, loc);
+                        if ((!enLaElegida || enLaElegida.fuera) && !(await preguntarObraPorGps(obraGps, elegida))) {
+                            data.obra_gps_sugerida_no_aceptada = obraGps; // dijo que no: queda la que escogió
+                        } else if (!enLaElegida || enLaElegida.fuera) {
+                            const cli = clienteDeObraMT(obraGps);
+                            if (!cli) {
+                                // Nunca ha marcado en esa obra: no sabemos el cliente. Se deja la obra puesta y se le pide
+                                // escoger el cliente; vuelve a tocar "Entrar" (todavía no se guardó nada).
+                                const so = document.getElementById('sel-obra'); so.value = obraGps; so.dispatchEvent(new Event('input'));
+                                const sc = document.getElementById('sel-cliente'); sc.value = ''; sc.dispatchEvent(new Event('input'));
+                                btn.innerHTML = originalHTML; btn.disabled = false;
+                                setTimeout(() => UI.showAlert('Falta el cliente', `Ya dejamos puesta la obra ${obraGps}: escoge el cliente y vuelve a tocar "Entrar".`, 'info'), 260);
+                                return;
+                            }
+                            const aut = autorizaDeObraMT(obraGps);
+                            data.obra_corregida_al_marcar = { de: elegida, a: obraGps, ...(aut && aut !== data.autoriza ? { de_autoriza: data.autoriza || '', a_autoriza: aut } : {}) };
+                            data.obra = obraGps; data.cliente = cli;
+                            if (aut) data.autoriza = aut;
+                            [['sel-obra', obraGps], ['sel-cliente', cli], ['sel-autoriza', aut]].filter(([, v]) => v).forEach(([id, v]) => { const c = document.getElementById(id); c.value = v; c.dispatchEvent(new Event('input')); });
+                            obraCambiadaPorGps = { de: elegida, a: obraGps };
+                        }
                     }
                     data.entrada = tTime; data.loc_entrada = loc; data.gps_motivo_entrada = gpsMotivo;
                     data.foto_entrada = selfieUrl; data.estado = 'activo';
@@ -6146,7 +6177,7 @@
                             if (fueraSalida) partes.push(`salida a ${textoDistanciaGeocerca(geocercaSalida.distanciaM, geocercaSalida.exactitudM)}`);
                             const radioAviso = (geocercaSalida || {}).radio || radioGeocercaObra(data.obra).radio;
                             const imprecisoGps = (fueraSalida && geocercaSalida.impreciso) || (fueraEntrada && excEntrada > MARGEN_GPS_MAX_M);
-                            const notaGeocerca = `Fuera de la geocerca (${partes.join('; ')}). Radio permitido: ${radioAviso}m (+ hasta ${MARGEN_GPS_MAX_M}m por el margen del GPS).${imprecisoGps ? ' El GPS del celular estaba impreciso: puede que sí estuviera en la obra.' : ''} Las horas sí se calcularon normalmente — verifica que el fichaje sea real antes de liquidar.`;
+                            const notaGeocerca = `Fuera de la geocerca (${partes.join('; ')}). Radio permitido: ${radioAviso}m (+ hasta ${MARGEN_GPS_MAX_M}m por el margen del GPS).${imprecisoGps ? ' El GPS del celular estaba impreciso: puede que sí estuviera en la obra.' : ''}${data.obra_gps_sugerida_no_aceptada ? ` Al entrar, el GPS lo ubicó en la obra ${data.obra_gps_sugerida_no_aceptada} y dejó la que había escogido.` : ''} Las horas sí se calcularon normalmente — verifica que el fichaje sea real antes de liquidar.`;
                             data.nota_revision = data.nota_revision ? `${data.nota_revision} | ${notaGeocerca}` : notaGeocerca;
                             avisoFueraGeocerca = { obra: data.obra, salidaM: fueraSalida ? geocercaSalida.distanciaM : null, entradaM: fueraEntrada ? data.distancia_geocerca_entrada_m : null, impreciso: imprecisoGps };
                         } else {
@@ -6177,6 +6208,7 @@
                 // El aviso del GPS va DESPUÉS de guardar: el fichaje nunca se bloquea por falta de
                 // ubicación, pero el colaborador sí se entera de que quedó sin GPS y cómo arreglarlo.
                 if (gpsAvisar && gpsMotivo) mostrarAvisoGPS(gpsMotivo);
+                if (action === 'in' && obraCambiadaPorGps) UI.showAlert('Entrada marcada', `Quedó en la obra ${obraCambiadaPorGps.a}.`, 'success');
                 // Si el motivo fue un bloqueo activo del permiso (no una falla real de señal), se
                 // revisa el patrón del mes para avisar a Admin/RRHH si se repite (ver función arriba).
                 if (gpsMotivo === 'permiso_denegado') verificarGpsBloqueadoRepetidoMes(currentUserId, currentUserProfile.nombre, tStr);
@@ -7104,6 +7136,39 @@
             }));
         }
 
+        // Obra cuya geocerca contiene esta ubicación (la de centro más cercano), o null.
+        function obraDondeEstaGps(loc) {
+            if (!loc || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lng))) return null;
+            let mejor = null;
+            for (const obra of Object.keys(catalogosCache.geocercas_obra || {})) {
+                const ev = evaluarGeocerca(obra, loc);
+                if (ev && !ev.fuera && (!mejor || ev.distanciaM < mejor.distanciaM)) mejor = { obra, distanciaM: ev.distanciaM };
+            }
+            return mejor ? mejor.obra : null;
+        }
+        // Etiqueta para Admin y el supervisor: la obra de ese día se ajustó sola por el GPS al marcar la entrada.
+        function chipObraPorGps(r) {
+            const c = r && r.obra_corregida_al_marcar;
+            if (!c) return '';
+            const t = `Escogió ${c.de || '—'}; el GPS lo ubicó en ${c.a}${c.a_autoriza ? ` (autoriza ${c.de_autoriza || '—'} → ${c.a_autoriza})` : ''}`;
+            return `<div class="mt-1"><span class="ad-chip azul" title="${escapeHtml(t)}">📍 Obra por GPS · antes ${escapeHtml(c.de || '—')}</span></div>`;
+        }
+        // Al marcar la entrada: "Estás en X, escogiste Y". Resuelve true si acepta cambiar a X.
+        function preguntarObraPorGps(obraGps, elegida) {
+            return new Promise((resolve) => {
+                UI.showConfirm('¿Estás en otra obra?',
+                    `Tu ubicación queda dentro de la obra:\n${obraGps}\n\nPero escogiste:\n${elegida || '(ninguna)'}\n\nSi te quedas con la que escogiste, tu día puede quedar "fuera de la geocerca" para revisión.`,
+                    () => resolve(true),
+                    { texto: 'Cambiar a esta obra', azul: true, textoCancelar: 'Dejar la que escogí', alCancelar: () => resolve(false) });
+            });
+        }
+        // Quién autoriza en esa obra según los días anteriores del colaborador ('' si nunca ha marcado ahí).
+        function autorizaDeObraMT(obra) {
+            const clave = (obra || '').trim().toUpperCase();
+            const r = [...registrosMiTarjeta].filter(x => (x.obra || '').trim().toUpperCase() === clave && x.autoriza).sort((a, b) => b.fecha.localeCompare(a.fecha))[0];
+            return r ? r.autoriza : '';
+        }
+
         // ---------- Sugerencia de obra por GPS ----------
         // Solo si el permiso de ubicación YA está concedido (no se pide al abrir la app) y alguna obra con geocerca
         // contiene la ubicación actual. Nunca cambia la obra sola: el colaborador decide.
@@ -7449,7 +7514,7 @@
                             const cs = r.corregido_supervisor;
                             return `<tr class="align-top">
                                 <td class="p-2 border-b border-slate-100"><div class="font-mono font-bold text-slate-700 text-xs">${escapeHtml(r.fecha || r.id)} ${r.es_dominical_festivo ? '<span class="text-[9px] bg-rose-50 text-rose-600 px-1 py-0.5 rounded">DOM/FEST</span>' : ''}</div>
-                                    <div class="text-[10px] flex gap-1.5 mt-0.5 items-center">IN: ${gps(r.loc_entrada)} <span class="text-slate-200">|</span> OUT: ${gps(r.loc_salida)}</div></td>
+                                    <div class="text-[10px] flex gap-1.5 mt-0.5 items-center">IN: ${gps(r.loc_entrada)} <span class="text-slate-200">|</span> OUT: ${gps(r.loc_salida)}</div>${chipObraPorGps(r)}</td>
                                 <td class="p-2 border-b border-slate-100"><div class="font-bold text-slate-800 text-xs">${nombre(r)}</div><div class="text-[10px] text-slate-400 font-mono">CC: ${escapeHtml(cedula)}</div>${variasObras ? '' : `<div class="text-[10px] text-slate-500">Auth: <b class="text-slate-700">${escapeHtml(r.autoriza || '-')}</b></div>`}</td>
                                 ${variasObras ? `<td class="p-2 border-b border-slate-100 text-[11px] max-w-[11rem]"><span class="font-bold text-slate-800">${escapeHtml(r.obra || '-')}</span><span class="text-slate-400"> · ${escapeHtml(r.cliente || 'INDIMON')}</span><div class="text-[10px] text-slate-500">Auth: <b class="text-slate-700">${escapeHtml(r.autoriza || '-')}</b></div></td>` : ''}
                                 <td class="p-2 border-b border-slate-100 text-center font-mono text-xs"><div><span class="text-emerald-600 font-bold">${escapeHtml(r.entrada || '--:--')}</span><span class="text-slate-300 mx-1">a</span><span class="text-rose-600 font-bold">${escapeHtml(r.salida || '--:--')}</span></div>
@@ -11680,7 +11745,7 @@
                         <div class="font-mono font-bold text-slate-700 text-xs">${escHtml(r.fecha)} ${r.es_dominical_festivo ? '<span class="text-[9px] bg-rose-50 text-rose-600 px-1 py-0.5 rounded ml-1">DOM/FEST</span>' : ''}</div>
                         <div class="text-[10px] flex gap-1.5 mt-0.5 items-center">
                             IN: ${mapBtn(r.loc_entrada, r.gps_motivo_entrada)} ${fotoBtn(r.foto_entrada, `${r.cedula}_${r.fecha}`, 'in')} <span class="text-slate-200">|</span> OUT: ${mapBtn(r.loc_salida, r.gps_motivo_salida)} ${fotoBtn(r.foto_salida, `${r.cedula}_${r.fecha}`, 'out')}
-                        </div>
+                        </div>${chipObraPorGps(r)}
                     </td>
                     <td class="p-2 border-b border-slate-100">
                         <div class="font-bold text-slate-800 text-xs">${escHtml(r.empleado_nombre)}</div>
