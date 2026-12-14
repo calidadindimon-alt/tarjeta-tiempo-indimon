@@ -10342,7 +10342,13 @@
             const ent = locValida(r.loc_entrada) ? evaluarGeocerca(r.obra, r.loc_entrada) : null;
             const sal = locValida(r.loc_salida) ? evaluarGeocerca(r.obra, r.loc_salida) : null;
             if (!ent && !sal) return { ok: false, motivo: 'Sin GPS guardado: revisar a mano' };
-            if ((ent && ent.fuera) || (sal && sal.fuera)) return { ok: false, ent, sal, motivo: 'Sigue fuera de la geocerca' };
+            // De verdad marcó fuera: sigue por revisar, pero la nota se corrige con las distancias reales al centro actual
+            // (antes seguía diciendo "a 75114 m" aunque el centro ya estuviera bien puesto).
+            if ((ent && ent.fuera) || (sal && sal.fuera)) {
+                const g = getGeocercaObra(r.obra), a = r.auditoria_geocerca;
+                const yaCorregida = !!(a && a.distancias_corregidas && a.centro && Number(a.centro.lat) === Number(g.lat) && Number(a.centro.lng) === Number(g.lng) && a.radio_m === radioGeocercaObra(r.obra).radio);
+                return { ok: false, actualizable: !yaCorregida, ent, sal, motivo: 'Sigue fuera de la geocerca' };
+            }
             // Dentro de la obra pero con otro motivo (salida olvidada o declarada): se le quita solo lo de la geocerca y sigue
             // en "Por revisar" por ese otro motivo (el supervisor ya lo puede aprobar).
             if (!soloMotivoGeocerca(r)) return { ok: true, parcial: true, ent, sal, otro: r.salida_declarada_por_colaborador ? 'salida declarada' : 'salida olvidada' };
@@ -10353,6 +10359,17 @@
             const ds = [...(r.nota_revision || '').matchAll(/(?:entrada|salida) a (\d+)\s*m/gi)].map(m => Number(m[1]));
             if (Number(r.distancia_geocerca_entrada_m) > 0 && r.geocerca_entrada_excedida) ds.push(Number(r.distancia_geocerca_entrada_m));
             return ds;
+        }
+        // Parte "Fuera de la geocerca (...)" de la nota, rehecha con las distancias al centro actual.
+        function notaGeocercaRecalculada(res, radio) {
+            const partes = [];
+            if (res.ent && res.ent.fuera) partes.push(`entrada a ${textoDistanciaGeocerca(res.ent.distanciaM, res.ent.exactitudM)}`);
+            if (res.sal && res.sal.fuera) partes.push(`salida a ${textoDistanciaGeocerca(res.sal.distanciaM, res.sal.exactitudM)}`);
+            return `Fuera de la geocerca (${partes.join('; ')}). Radio permitido: ${radio}m (+ hasta ${MARGEN_GPS_MAX_M}m por el margen del GPS). Distancias recalculadas con el centro actual de la obra.`;
+        }
+        function notaConGeocercaRecalculada(nota, res, radio) {
+            const resto = (nota || '').split(' | ').map(x => x.trim()).filter(x => x && !/^Fuera de la geocerca/i.test(x));
+            return [...resto, notaGeocercaRecalculada(res, radio)].join(' | ');
         }
         const obrasReevaluando = new Map(); // obra → filas de la vista previa
         function htmlReevaluarGeocerca(obra, regsObra) {
@@ -10366,15 +10383,15 @@
             const filas = obrasReevaluando.get(obra);
             let vista = '';
             if (filas) {
-                const aprobables = filas.filter(f => f.res.ok);
+                const aprobables = filas.filter(f => f.res.ok || f.res.actualizable);
                 const m = (e) => e ? `${textoDistancia(e.distanciaM)}${e.exactitudM ? ` ±${e.exactitudM}` : ''}` : '—';
                 vista = `<div class="border border-blue-200 bg-blue-50/40 rounded-xl p-2 mt-2">
                     <p class="text-[11px] font-bold text-slate-700 mb-1">Vista previa · nada se ha cambiado todavía</p>
                     <div class="overflow-x-auto"><table class="w-full text-[11px]"><thead><tr class="text-left text-slate-500"><th class="pr-2">Colaborador</th><th class="pr-2">Fecha</th><th class="pr-2">Entrada</th><th class="pr-2">Salida</th><th>Resultado</th></tr></thead><tbody>`
-                    + filas.map(f => `<tr class="border-t border-slate-200"><td class="pr-2 py-1">${escapeHtml(f.r.empleado_nombre || f.cedula)}</td><td class="pr-2 whitespace-nowrap">${escapeHtml(f.r.fecha || f.r.id)}</td><td class="pr-2 whitespace-nowrap">${m(f.res.ent)}</td><td class="pr-2 whitespace-nowrap">${m(f.res.sal)}</td><td>${f.res.ok ? (f.res.parcial ? `<span class="ad-chip azul" style="white-space:normal">Dentro · se quita la geocerca; sigue por ${escapeHtml(f.res.otro)}</span>` : '<span class="ad-chip verde">Dentro · se aprueba</span>') : `<span class="ad-chip ambar" style="white-space:normal">${escapeHtml(f.res.motivo)}</span>`}</td></tr>`).join('')
+                    + filas.map(f => `<tr class="border-t border-slate-200"><td class="pr-2 py-1">${escapeHtml(f.r.empleado_nombre || f.cedula)}</td><td class="pr-2 whitespace-nowrap">${escapeHtml(f.r.fecha || f.r.id)}</td><td class="pr-2 whitespace-nowrap">${m(f.res.ent)}</td><td class="pr-2 whitespace-nowrap">${m(f.res.sal)}</td><td>${f.res.ok ? (f.res.parcial ? `<span class="ad-chip azul" style="white-space:normal">Dentro · se quita la geocerca; sigue por ${escapeHtml(f.res.otro)}</span>` : '<span class="ad-chip verde">Dentro · se aprueba</span>') : `<span class="ad-chip ambar" style="white-space:normal">${escapeHtml(f.res.motivo)}${f.res.actualizable ? ' · se corrige la distancia en la nota' : ''}</span>`}</td></tr>`).join('')
                     + `</tbody></table></div>
                     <div class="flex gap-2 mt-2">
-                        ${aprobables.length ? `<button type="button" class="btn-aplicar-reevaluar btn-touch bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}">✔ Aplicar a ${aprobables.length} día${aprobables.length === 1 ? '' : 's'} que quedan dentro</button>` : '<span class="text-[11px] text-slate-500">Ningún día queda dentro con el centro actual.</span>'}
+                        ${aprobables.length ? `<button type="button" class="btn-aplicar-reevaluar btn-touch bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}">✔ Aplicar a ${aprobables.length} día${aprobables.length === 1 ? '' : 's'}</button>` : '<span class="text-[11px] text-slate-500">No hay nada que cambiar con el centro actual.</span>'}
                         <button type="button" class="btn-cancelar-reevaluar btn-touch bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-bold" data-obra="${escapeHtml(obra)}">Cerrar</button>
                     </div></div>`;
             }
@@ -10394,14 +10411,14 @@
             renderPorRevisar();
         }
         async function aplicarReevaluacion(obra, btn) {
-            const filas = (obrasReevaluando.get(obra) || []).map(f => ({ ...f, res: reevaluarGeocercaRegistro(f.r) })).filter(f => f.res.ok && f.r.estado === 'requiere_revision_admin');
+            const filas = (obrasReevaluando.get(obra) || []).map(f => ({ ...f, res: reevaluarGeocercaRegistro(f.r) })).filter(f => (f.res.ok || f.res.actualizable) && f.r.estado === 'requiere_revision_admin');
             if (!filas.length) return;
             const geo = getGeocercaObra(obra);
             const radio = radioGeocercaObra(obra).radio;
-            const nParc = filas.filter(f => f.res.parcial).length, nAprob = filas.length - nParc;
+            const nParc = filas.filter(f => f.res.parcial).length, nActu = filas.filter(f => f.res.actualizable).length, nAprob = filas.length - nParc - nActu;
             const pl = (n, a, b) => `${n} ${n === 1 ? a : b}`;
-            UI.showConfirm(`¿Aplicar a ${pl(filas.length, 'día', 'días')}?`, `Con el centro actual de la geocerca (${Number(geo.lat).toFixed(6)}, ${Number(geo.lng).toFixed(6)}, radio ${radio} m) la entrada y la salida que marcó el celular quedan dentro de la obra.${nAprob ? `\n\n• ${pl(nAprob, 'día se aprueba', 'días se aprueban')} como con "✔ Aprobar" y se recalcula su semana.` : ''}${nParc ? `\n• ${pl(nParc, 'día deja', 'días dejan')} de estar "fuera de la geocerca" y sigue${nParc === 1 ? '' : 'n'} por revisar por la salida olvidada o declarada.` : ''}\n\nQueda la constancia en cada registro.`, async () => {
-                btn.disabled = true; btn.innerHTML = '<i class="ph-bold ph-spinner animate-spin"></i> Aprobando…';
+            UI.showConfirm(`¿Aplicar a ${pl(filas.length, 'día', 'días')}?`, `Con el centro actual de la geocerca (${Number(geo.lat).toFixed(6)}, ${Number(geo.lng).toFixed(6)}, radio ${radio} m) se vuelven a medir la entrada y la salida que marcó el celular.${nAprob ? `\n\n• ${pl(nAprob, 'día se aprueba', 'días se aprueban')} como con "✔ Aprobar" y se recalcula su semana.` : ''}${nParc ? `\n• ${pl(nParc, 'día deja', 'días dejan')} de estar "fuera de la geocerca" y sigue${nParc === 1 ? '' : 'n'} por revisar por la salida olvidada o declarada.` : ''}${nActu ? `\n• ${pl(nActu, 'día sigue', 'días siguen')} fuera de la geocerca: se corrige la distancia en su nota y sigue${nActu === 1 ? '' : 'n'} por revisar.` : ''}\n\nQueda la constancia en cada registro.`, async () => {
+                btn.disabled = true; btn.innerHTML = '<i class="ph-bold ph-spinner animate-spin"></i> Aplicando…';
                 const por = auth.currentUser?.email || 'admin';
                 const en = new Date().toISOString();
                 try {
@@ -10413,6 +10430,13 @@
                                 reevaluado_en: en, por, centro: { lat: Number(geo.lat), lng: Number(geo.lng) }, radio_m: radio,
                                 entrada_m: res.ent ? res.ent.distanciaM : null, salida_m: res.sal ? res.sal.distanciaM : null
                             };
+                            if (res.actualizable) {
+                                const c = { geocerca_entrada_excedida: !!(res.ent && res.ent.fuera), nota_revision: notaConGeocercaRecalculada(r.nota_revision, res, radio), auditoria_geocerca: { ...auditoria, distancias_corregidas: true, nota_anterior: r.nota_revision || null } };
+                                if (res.ent) c.distancia_geocerca_entrada_m = res.ent.distanciaM;
+                                if (res.sal) c.distancia_geocerca_salida_m = res.sal.distanciaM;
+                                batch.update(r.ref, c);
+                                return;
+                            }
                             if (res.parcial) {
                                 const resto = (r.nota_revision || '').split(' | ').map(x => x.trim()).filter(x => x && !/^Fuera de la geocerca/i.test(x)).join(' | ');
                                 const c = { geocerca_entrada_excedida: false, nota_revision: resto || deleteField(), auditoria_geocerca: { ...auditoria, solo_geocerca_quitada: true, nota_anterior: r.nota_revision || null } };
@@ -10437,28 +10461,30 @@
                     }
                     // Ya cuentan para la semana: se recalcula una vez por colaborador y semana.
                     const semanas = new Map();
-                    filas.filter(f => !f.res.parcial).forEach(({ cedula, r }) => { const f = new Date(`${r.fecha || r.id}T12:00:00`); f.setDate(f.getDate() - ((f.getDay() + 6) % 7)); semanas.set(`${cedula}|${f.toISOString().slice(0, 10)}`, { cedula, fecha: r.fecha || r.id }); });
+                    filas.filter(f => !f.res.parcial && !f.res.actualizable).forEach(({ cedula, r }) => { const f = new Date(`${r.fecha || r.id}T12:00:00`); f.setDate(f.getDate() - ((f.getDay() + 6) % 7)); semanas.set(`${cedula}|${f.toISOString().slice(0, 10)}`, { cedula, fecha: r.fecha || r.id }); });
                     for (const { cedula, fecha } of semanas.values()) {
                         try { await recalcularSemana(cedula, fecha); } catch (eRec) { console.error('No se pudo recalcular la semana:', cedula, fecha, eRec); }
                     }
-                    const rutas = new Set(filas.filter(f => !f.res.parcial).map(f => f.r.ref.path));
+                    const rutas = new Set(filas.filter(f => !f.res.parcial && !f.res.actualizable).map(f => f.r.ref.path));
+                    const actu = new Map(filas.filter(f => f.res.actualizable).map(f => [f.r.ref.path, f.res]));
                     const rutasParc = new Set(filas.filter(f => f.res.parcial).map(f => f.r.ref.path));
                     [regsPendientesRevision, allRegsCache, fuenteConsolidado.regs, regsExtrasMes, regsExtrasPorAprobarDb, regsPorCompensarDb]
                         .forEach(lista => (lista || []).forEach(x => {
                             if (x?.ref && rutas.has(x.ref.path)) { x.estado = 'completado'; x.geocerca_entrada_excedida = false; x.nota_revision_anterior = x.nota_revision || null; delete x.nota_revision; }
+                            if (x?.ref && actu.has(x.ref.path)) { const rs = actu.get(x.ref.path); x.nota_revision = notaConGeocercaRecalculada(x.nota_revision, rs, radio); x.geocerca_entrada_excedida = !!(rs.ent && rs.ent.fuera); if (rs.ent) x.distancia_geocerca_entrada_m = rs.ent.distanciaM; }
                             if (x?.ref && rutasParc.has(x.ref.path)) { x.geocerca_entrada_excedida = false; x.nota_revision = (x.nota_revision || '').split(' | ').map(y => y.trim()).filter(y => y && !/^Fuera de la geocerca/i.test(y)).join(' | '); }
                         }));
-                    registrarAuditoria('Re-evaluar geocerca (Admin)', `${obra}: ${nAprob} días aprobados y ${nParc} sin la marca de geocerca, con el GPS real · centro ${Number(geo.lat).toFixed(6)}, ${Number(geo.lng).toFixed(6)} · radio ${radio} m`);
+                    registrarAuditoria('Re-evaluar geocerca (Admin)', `${obra}: ${nAprob} días aprobados, ${nParc} sin la marca de geocerca y ${nActu} con la distancia corregida, con el GPS real · centro ${Number(geo.lat).toFixed(6)}, ${Number(geo.lng).toFixed(6)} · radio ${radio} m`);
                     obrasReevaluando.delete(obra);
                     actualizarAvisoPorRevisar(); actualizarAvisoExtras(); actualizarInicioAdmin();
                     renderPorRevisar();
-                    UI.showAlert('Listo', `${nAprob ? `Se aprobaron ${pl(nAprob, 'día', 'días')} de "${obra}" y se recalcularon sus semanas.` : ''}${nParc ? ` ${pl(nParc, 'día quedó', 'días quedaron')} sin la marca de geocerca, por revisar por la salida.` : ''}`.trim(), 'success');
+                    UI.showAlert('Listo', `${nAprob ? `Se aprobaron ${pl(nAprob, 'día', 'días')} de "${obra}" y se recalcularon sus semanas.` : ''}${nParc ? ` ${pl(nParc, 'día quedó', 'días quedaron')} sin la marca de geocerca, por revisar por la salida.` : ''}${nActu ? ` ${pl(nActu, 'día sigue', 'días siguen')} fuera de la geocerca, ya con la distancia real en la nota.` : ''}`.trim(), 'success');
                 } catch (e) {
                     console.error(e);
                     btn.disabled = false;
                     UI.showAlert('Error', 'No se pudieron aprobar los días. Inténtalo de nuevo (los que ya quedaron aprobados no se repiten).', 'error');
                 }
-            }, { texto: 'Sí, aprobar', azul: true });
+            }, { texto: 'Sí, aplicar', azul: true });
         }
         const obrasAbiertasRevision = new Set();
         function renderPorRevisar() {
