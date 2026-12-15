@@ -7379,7 +7379,10 @@
                 const ExcelJS = await cargarExcelJS();
                 const obras = (supPerfil?.obras || []).join(', ');
                 const filtro = `Supervisor: ${supPerfil?.nombre || ''} · obras: ${obras} · mes ${supCons.mes}`;
-                const wb = construirLibroConsolidado(ExcelJS, filas, filtro, new Map(), new Map(), new Map());
+                // Incapacidades: la copia sin diagnóstico (incapacidades_publicas: nombre, cédula y fechas), la misma que ve en
+                // su Consolidado. Cargo, descansos y domingos perdidos no: esos datos solo los lee SSTA, y la hoja lo dice.
+                const incap = incapacidadesParaTarjetas(filas, supIncap.map(i => ({ ...i, tipo: '' })), supCons.mes);
+                const wb = construirLibroConsolidado(ExcelJS, filas, `${filtro} · Versión supervisor: sin cargo, descansos ni domingos perdidos (los tiene SSTA)`, new Map(), new Map(), incap);
                 const buffer = await wb.xlsx.writeBuffer();
                 const sufijo = supCons.persona ? (filas[0]?.empleado_nombre || supCons.persona).replace(/\s+/g, '_') : 'obra';
                 descargarBlobComoArchivo(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Tarjetas_${sufijo}_${supCons.mes}.xlsx`);
@@ -7650,8 +7653,9 @@
                         // Dic-2026: también "fuera de la geocerca" lo aprueba el supervisor de la obra (menos sus propios días).
                         // Sin salida no hay nada que aprobar: lo corrige SSTA.
                         // La salida olvidada no tiene hora todavía: ahí el botón es "Poner la salida y aprobar".
-                        const aprobableSup = !esPropio && (cat === 'olvido' || !!r.salida) && puedeAprobarRevisionSupervisor(r.fecha || r.id);
-                        const botonesSup = esPropio ? '<p class="text-[11px] font-bold text-slate-500 mt-1"><i class="ph-bold ph-lock-simple"></i> Es tu propio día: lo aprueba RRHH.</p>' : (!r.salida && cat !== 'olvido') ? '<p class="text-[11px] font-bold text-slate-500 mt-1">Sin hora de salida: lo corrige SSTA.</p>' : !aprobableSup ? '' : cat === 'olvido'
+                        // Sin hora de salida (salida olvidada, o entrada lejos y luego la olvidó) el botón es "Poner la salida y aprobar".
+                        const aprobableSup = !esPropio && puedeAprobarRevisionSupervisor(r.fecha || r.id);
+                        const botonesSup = esPropio ? '<p class="text-[11px] font-bold text-slate-500 mt-1"><i class="ph-bold ph-lock-simple"></i> Es tu propio día: lo aprueba RRHH.</p>' : !aprobableSup ? '' : (cat === 'olvido' || !r.salida)
                             ? `<button type="button" class="btn-sup-corr-rev btn-touch mt-2 bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold" data-cedula="${escapeHtml(r.ref.parent.parent.id)}" data-fecha="${escapeHtml(r.fecha || r.id)}">✏️ Poner la salida y aprobar</button>`
                             : `<button type="button" class="btn-sup-aprobar-rev btn-touch mt-2 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold" data-ruta="${escapeHtml(ruta(r))}">✔ Aprobar</button>`;
                         return `<div class="py-2 border-t border-slate-100 first:border-0"><p class="text-sm text-slate-800"><b>${nombre(r)}</b> <span class="text-[10px] text-slate-500">${escapeHtml(diaCortoEs(r.fecha || r.id))}</span></p>
@@ -11693,6 +11697,7 @@
             asegurarFuenteConsolidado(cedulaFiltro, mesFiltro);
             const conFuentePropia = !!(cedulaFiltro || mesFiltro);
             if (conFuentePropia && fuenteConsolidado.regs === null && !fuenteConsolidado.error) {
+                ultimoFiltradoConsolidado = null; // mientras carga, el Excel de extras no usa lo del filtro anterior
                 const resumenCarga = document.getElementById('filtro-resumen');
                 resumenCarga.textContent = mesFiltro ? `Cargando ${mesFiltro} completo…` : 'Cargando todos los registros del colaborador…';
                 resumenCarga.classList.remove('hidden');
@@ -12638,14 +12643,15 @@
         // Desde nov-2026 el Excel se arma con ExcelJS (antes SheetJS): una hoja "Tarjeta de Tiempo" por colaborador,
         // con colores, fórmulas y firmas (ver construirLibroConsolidado).
         // Días de incapacidad de cada persona del Excel, en los meses que cubre el archivo (sin los días que ya tienen registro).
-        function incapacidadesParaTarjetas(rows) {
+        // lista (opcional): de dónde salen las incapacidades (por defecto las de Admin). mes (opcional, AAAA-MM): ese mes completo.
+        function incapacidadesParaTarjetas(rows, lista = incapacidadesAdminCache, mes = '') {
             const mapa = new Map();
             const fechas = rows.map(r => r.fecha || '').filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f)).sort();
             if (!fechas.length) return mapa;
-            const desde = `${fechas[0].slice(0, 7)}-01`, hasta = `${fechas[fechas.length - 1].slice(0, 7)}-31`;
+            const desde = mes ? `${mes}-01` : `${fechas[0].slice(0, 7)}-01`, hasta = mes ? `${mes}-31` : `${fechas[fechas.length - 1].slice(0, 7)}-31`;
             const ocupados = new Set(rows.map(r => `${r.cedula}|${r.fecha}`));
             const cedulas = new Set(rows.map(r => r.cedula).filter(Boolean));
-            incapacidadesAdminCache.forEach(inc => {
+            (lista || []).forEach(inc => {
                 if (!cedulas.has(inc.trabajador_cedula)) return;
                 diasDeIncapacidadEnRango(inc, desde, hasta).forEach(f => {
                     if (ocupados.has(`${inc.trabajador_cedula}|${f}`)) return;
@@ -12697,12 +12703,12 @@
             const filasObra = [...porObra.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([o, a]) => [o, a.cliente, a.cols.size, r2(a.ed), r2(a.en), r2(a.ed + a.en), r2(a.aprobadas), r2(a.porAprobar), r2(a.noAutorizadas), r2(a.otros)]);
             const tot = filasObra.reduce((t, f) => f.map((v, i) => i < 2 ? '' : (typeof v === 'number' ? r2((t[i] || 0) + v) : '')), []);
             filasObra.push(['TOTAL', '', '', ...tot.slice(3)]);
-            hoja('Por obra', 'Horas extra por obra', ['Obra', 'Cliente', 'Colaboradores', 'Extra diurna (h)', 'Extra nocturna (h)', 'Total extra (h)', 'Aprobadas (h)', 'Por aprobar (h)', 'No autorizadas (h)', 'Otros estados (h)'], filasObra, [44, 30, 14, 16, 16, 16, 14, 14, 16, 16]);
+            hoja('Por obra', 'Horas extra por obra', ['Obra', 'Cliente', 'Colaboradores', 'Extra diurna (h)', 'Extra nocturna (h)', 'Total extra (h)', 'Aprobadas (h)', 'Por aprobar (h)', 'No autorizadas (h)', 'Otros: anteriores o bolsa por compensar (h)'], filasObra, [44, 30, 14, 16, 16, 16, 14, 14, 16, 16]);
             // 2) Colaborador y obra
             const porCol = new Map();
             conExtra.forEach(r => { const k = `${r.cedula}|${(r.obra || '').trim().toUpperCase()}`; if (!porCol.has(k)) porCol.set(k, { nombre: r.empleado_nombre || r.cedula, cedula: r.cedula, obra: (r.obra || 'SIN OBRA').trim().toUpperCase(), autoriza: new Set(), ...vacio() }); const a = porCol.get(k); sumar(a, r); if (r.autoriza) a.autoriza.add(r.autoriza); });
             const filasCol = [...porCol.values()].sort((a, b) => a.nombre.localeCompare(b.nombre) || a.obra.localeCompare(b.obra)).map(a => [a.nombre, String(a.cedula), a.obra, [...a.autoriza].join(', '), a.dias, r2(a.ed), r2(a.en), r2(a.ed + a.en), r2(a.aprobadas), r2(a.porAprobar), r2(a.noAutorizadas), r2(a.otros)]);
-            hoja('Colaborador y obra', 'Horas extra por colaborador y obra', ['Colaborador', 'CC', 'Obra', 'Autoriza', 'Días con extra', 'Extra diurna (h)', 'Extra nocturna (h)', 'Total extra (h)', 'Aprobadas (h)', 'Por aprobar (h)', 'No autorizadas (h)', 'Otros estados (h)'], filasCol, [30, 14, 44, 18, 14, 16, 16, 16, 14, 14, 16, 16]);
+            hoja('Colaborador y obra', 'Horas extra por colaborador y obra', ['Colaborador', 'CC', 'Obra', 'Autoriza', 'Días con extra', 'Extra diurna (h)', 'Extra nocturna (h)', 'Total extra (h)', 'Aprobadas (h)', 'Por aprobar (h)', 'No autorizadas (h)', 'Otros: anteriores o bolsa por compensar (h)'], filasCol, [30, 14, 44, 18, 14, 16, 16, 16, 14, 14, 16, 16]);
             // 3) Detalle diario
             const filasDet = [...conExtra].sort((a, b) => (a.fecha || '').localeCompare(b.fecha || '') || (a.empleado_nombre || '').localeCompare(b.empleado_nombre || '')).map(r => [
                 r.fecha || '', r.empleado_nombre || r.cedula, String(r.cedula || ''), (r.obra || '').trim().toUpperCase(), r.autoriza || '', r.entrada || '', r.salida || '',
@@ -13029,7 +13035,8 @@
         document.getElementById('btn-export-extras').addEventListener('click', async (e) => {
             const btn = e.currentTarget;
             const f = ultimoFiltradoConsolidado;
-            if (!f || !f.rows.length) return UI.showAlert('Nada que descargar', 'No hay registros en el Consolidado con estos filtros.', 'error');
+            if (!f) return UI.showAlert('Cargando', 'El Consolidado todavía está cargando ese mes. Espera un momento y vuelve a intentarlo.', 'error');
+            if (!f.rows.length) return UI.showAlert('Nada que descargar', 'No hay registros en el Consolidado con estos filtros.', 'error');
             if (f.soloRecientes) return UI.showAlert('Filtra por mes', 'Para el informe completo elige un mes en el filtro. Sin mes, solo hay registros recientes.', 'error');
             const textoOriginal = btn.innerHTML;
             btn.disabled = true; btn.innerHTML = '<i class="ph-bold ph-spinner animate-spin"></i> Armando el Excel…';
