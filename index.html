@@ -7365,6 +7365,28 @@
                 UI.showAlert("Error", "No se pudo aprobar el día. Revisa tu conexión o avísale a SSTA.", "error");
             }
         }
+        // Excel de tarjetas para el supervisor (dic-2026): solo los días que ya tiene cargados (sus obras, el mes elegido o el
+        // colaborador del filtro). Sin cargos, descansos ni incapacidades: esas lecturas las reglas solo las dan a SSTA.
+        async function supDescargarExcelTarjetas(btn) {
+            const filas = supCons.rows.filter(r => !supCons.persona || r.ref.parent.parent.id === supCons.persona);
+            if (!filas.length) return UI.showAlert('Nada que descargar', 'No hay días de tu obra en el mes elegido.', 'error');
+            const textoOriginal = btn.innerHTML;
+            btn.disabled = true; btn.innerHTML = '<i class="ph-bold ph-spinner animate-spin"></i> Armando el Excel…';
+            try {
+                const ExcelJS = await cargarExcelJS();
+                const obras = (supPerfil?.obras || []).join(', ');
+                const filtro = `Supervisor: ${supPerfil?.nombre || ''} · obras: ${obras} · mes ${supCons.mes}`;
+                const wb = construirLibroConsolidado(ExcelJS, filas, filtro, new Map(), new Map(), new Map());
+                const buffer = await wb.xlsx.writeBuffer();
+                const sufijo = supCons.persona ? (filas[0]?.empleado_nombre || supCons.persona).replace(/\s+/g, '_') : 'obra';
+                descargarBlobComoArchivo(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Tarjetas_${sufijo}_${supCons.mes}.xlsx`);
+            } catch (e) {
+                console.error('No se pudo armar el Excel del supervisor:', e);
+                UI.showAlert('Error', 'No se pudo armar el Excel. Revisa tu conexión e inténtalo de nuevo.', 'error');
+            } finally {
+                btn.disabled = false; btn.innerHTML = textoOriginal;
+            }
+        }
         // Tope de horas ordinarias del día con los días de esa semana que el supervisor puede ver (los de sus obras).
         function topeOrdinarioDiaSupervisor(cedula, fecha) {
             const [lunes, domingo] = getRangoSemana(fecha);
@@ -7534,6 +7556,7 @@
                 html += `<div class="flex flex-wrap items-end gap-2 px-1"><div><label class="text-[10px] font-bold text-slate-500 uppercase block">Mes</label><input type="month" id="sup-cons-mes" class="border border-slate-300 rounded-lg p-2 text-sm" value="${escapeHtml(supCons.mes)}" max="${mesActual}"></div>
                     <div class="flex-1 min-w-[10rem]"><label class="text-[10px] font-bold text-slate-500 uppercase block">Colaborador</label><select id="sup-cons-persona" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"><option value="">Todos</option>${personas.map(([c, n]) => `<option value="${escapeHtml(c)}"${c === supCons.persona ? ' selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select></div></div>
                     <p class="text-xs text-slate-500 px-1">Con el lápiz <i class="ph-bold ph-pencil-simple-line"></i> corriges la entrada, la salida o el almuerzo de un día ya cerrado de los últimos ${DIAS_CORRECCION_SUPERVISOR} días. Las horas se recalculan solas.</p>`;
+                html += `<div class="flex flex-wrap items-center justify-between gap-2 px-1"><p class="text-[11px] text-slate-500">Excel con las tarjetas de tiempo de tu obra. Sin cargos, descansos ni incapacidades (esos datos son de SSTA).</p><button type="button" id="btn-sup-excel-tarjetas" class="btn-touch bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-xs font-bold"><i class="ph-bold ph-file-xls"></i> Descargar Excel de tarjetas</button></div>`;
                 if (supCons.cargando) html += tarjeta('<p class="text-sm text-slate-500">Cargando el consolidado...</p>');
                 else if (supCons.error) html += `<p class="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">⚠ ${escapeHtml(supCons.error)}</p>`;
                 else {
@@ -7803,6 +7826,7 @@
             const hd = e.target.closest('.btn-sup-hd-guardar'); if (hd) return supFijarHoraDia(hd.closest('[data-form-hora]'));
             const hq = e.target.closest('.btn-sup-hd-quitar'); if (hq) return supQuitarHoraDia(hq.dataset);
             if (e.target.closest('#btn-sup-crear-obra')) return supCrearObra();
+            if (e.target.closest('#btn-sup-excel-tarjetas')) return supDescargarExcelTarjetas(e.target.closest('#btn-sup-excel-tarjetas'));
             const ed = e.target.closest('.btn-sup-editar'); if (ed) return abrirEditarRegistro(ed.dataset.cedula, ed.dataset.fecha, true);
             const cr = e.target.closest('.btn-sup-corr-rev'); if (cr) return abrirEditarRegistro(cr.dataset.cedula, cr.dataset.fecha, true, true);
             const ar = e.target.closest('.btn-sup-aprobar-rev'); if (ar) return supAprobarRevisionDeclarada(ar.dataset.ruta, ar);
