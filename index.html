@@ -889,6 +889,9 @@
                         <button id="btn-export-excel" class="btn-touch bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-1.5 transition-colors border border-emerald-200">
                             <i class="ph-bold ph-file-xls"></i> Exportar a Excel
                         </button>
+                        <button id="btn-export-extras" class="btn-touch bg-amber-50 hover:bg-amber-100 text-amber-800 px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-1.5 transition-colors border border-amber-200">
+                            <i class="ph-bold ph-file-xls"></i> Excel de extras
+                        </button>
                         <div class="ad-tabs w-full" role="tablist" aria-label="Vista del consolidado">
                             <button type="button" role="tab" class="ad-tab" data-vista-consolidado="hoy"><i class="ph-bold ph-buildings"></i> Hoy por obra</button>
                             <button type="button" role="tab" class="ad-tab" data-vista-consolidado="historial"><i class="ph-bold ph-calendar-blank"></i> Historial y filtros</button>
@@ -7387,6 +7390,23 @@
                 btn.disabled = false; btn.innerHTML = textoOriginal;
             }
         }
+        // Informe de extras de la obra del supervisor (dic-2026): mismo mes y mismo colaborador del filtro que las tarjetas.
+        async function supDescargarExcelExtras(btn) {
+            const filas = supCons.rows.filter(r => !supCons.persona || r.ref.parent.parent.id === supCons.persona);
+            if (!filas.length) return UI.showAlert('Nada que descargar', 'No hay días de tu obra en el mes elegido.', 'error');
+            const textoOriginal = btn.innerHTML;
+            btn.disabled = true; btn.innerHTML = '<i class="ph-bold ph-spinner animate-spin"></i> Armando el Excel…';
+            try {
+                const filtro = `Supervisor: ${supPerfil?.nombre || ''} · obras: ${(supPerfil?.obras || []).join(', ')} · mes ${supCons.mes}`;
+                const sufijo = supCons.persona ? `_${(filas[0]?.empleado_nombre || supCons.persona).replace(/\s+/g, '_')}` : '';
+                await descargarExcelExtrasObra(filas, `Extras${sufijo}_${supCons.mes}.xlsx`, filtro);
+            } catch (e) {
+                console.error('No se pudo armar el Excel de extras del supervisor:', e);
+                UI.showAlert('Error', 'No se pudo armar el Excel de extras. Revisa tu conexión e inténtalo de nuevo.', 'error');
+            } finally {
+                btn.disabled = false; btn.innerHTML = textoOriginal;
+            }
+        }
         // Tope de horas ordinarias del día con los días de esa semana que el supervisor puede ver (los de sus obras).
         function topeOrdinarioDiaSupervisor(cedula, fecha) {
             const [lunes, domingo] = getRangoSemana(fecha);
@@ -7556,7 +7576,7 @@
                 html += `<div class="flex flex-wrap items-end gap-2 px-1"><div><label class="text-[10px] font-bold text-slate-500 uppercase block">Mes</label><input type="month" id="sup-cons-mes" class="border border-slate-300 rounded-lg p-2 text-sm" value="${escapeHtml(supCons.mes)}" max="${mesActual}"></div>
                     <div class="flex-1 min-w-[10rem]"><label class="text-[10px] font-bold text-slate-500 uppercase block">Colaborador</label><select id="sup-cons-persona" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"><option value="">Todos</option>${personas.map(([c, n]) => `<option value="${escapeHtml(c)}"${c === supCons.persona ? ' selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select></div></div>
                     <p class="text-xs text-slate-500 px-1">Con el lápiz <i class="ph-bold ph-pencil-simple-line"></i> corriges la entrada, la salida o el almuerzo de un día ya cerrado de los últimos ${DIAS_CORRECCION_SUPERVISOR} días. Las horas se recalculan solas.</p>`;
-                html += `<div class="flex flex-wrap items-center justify-between gap-2 px-1"><p class="text-[11px] text-slate-500">Excel con las tarjetas de tiempo de tu obra. Sin cargos, descansos ni incapacidades (esos datos son de SSTA).</p><button type="button" id="btn-sup-excel-tarjetas" class="btn-touch bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-xs font-bold"><i class="ph-bold ph-file-xls"></i> Descargar Excel de tarjetas</button></div>`;
+                html += `<div class="flex flex-wrap items-center justify-between gap-2 px-1"><p class="text-[11px] text-slate-500">Excel con las tarjetas de tiempo de tu obra. Sin cargos, descansos ni incapacidades (esos datos son de SSTA).</p><div class="flex flex-wrap gap-2"><button type="button" id="btn-sup-excel-tarjetas" class="btn-touch bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-xs font-bold"><i class="ph-bold ph-file-xls"></i> Excel de tarjetas</button><button type="button" id="btn-sup-excel-extras" class="btn-touch bg-amber-500 hover:bg-amber-600 text-white px-3 py-2 rounded-lg text-xs font-bold"><i class="ph-bold ph-file-xls"></i> Excel de extras</button></div></div>`;
                 if (supCons.cargando) html += tarjeta('<p class="text-sm text-slate-500">Cargando el consolidado...</p>');
                 else if (supCons.error) html += `<p class="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">⚠ ${escapeHtml(supCons.error)}</p>`;
                 else {
@@ -7827,6 +7847,7 @@
             const hq = e.target.closest('.btn-sup-hd-quitar'); if (hq) return supQuitarHoraDia(hq.dataset);
             if (e.target.closest('#btn-sup-crear-obra')) return supCrearObra();
             if (e.target.closest('#btn-sup-excel-tarjetas')) return supDescargarExcelTarjetas(e.target.closest('#btn-sup-excel-tarjetas'));
+            if (e.target.closest('#btn-sup-excel-extras')) return supDescargarExcelExtras(e.target.closest('#btn-sup-excel-extras'));
             const ed = e.target.closest('.btn-sup-editar'); if (ed) return abrirEditarRegistro(ed.dataset.cedula, ed.dataset.fecha, true);
             const cr = e.target.closest('.btn-sup-corr-rev'); if (cr) return abrirEditarRegistro(cr.dataset.cedula, cr.dataset.fecha, true, true);
             const ar = e.target.closest('.btn-sup-aprobar-rev'); if (ar) return supAprobarRevisionDeclarada(ar.dataset.ruta, ar);
@@ -11661,6 +11682,7 @@
             return out;
         }
 
+        let ultimoFiltradoConsolidado = null; // lo que muestra el Consolidado de Admin (para el Excel de extras)
         async function aplicarFiltrosYRenderizar() {
             const cedulaFiltro = document.getElementById('filtro-colaborador').value;
             const mesFiltro = document.getElementById('filtro-mes').value; // formato AAAA-MM
@@ -11689,6 +11711,7 @@
             // Comparación insensible a mayúsculas/espacios, igual que getHoraEsperadaObra/getGeocercaObra,
             // para que no falle si el registro guardó la obra con distinta capitalización.
             if (obraFiltro) filtrados = filtrados.filter(r => (r.obra || '').trim().toUpperCase() === obraFiltro.trim().toUpperCase());
+            ultimoFiltradoConsolidado = { rows: filtrados, mes: mesFiltro, soloRecientes };
 
             const resumen = document.getElementById('filtro-resumen');
             if (cedulaFiltro || mesFiltro || obraFiltro) {
@@ -12640,6 +12663,61 @@
             descargarBlobComoArchivo(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nombreArchivo);
         }
 
+        // INFORME DE EXTRAS (dic-2026): tres hojas. Solo cuenta las horas extra diurnas y nocturnas (no el recargo nocturno
+        // ni el dominical), con el estado que muestra la app. "Por obra", "Colaborador y obra" y "Detalle diario".
+        const BUCKETS_EXTRAS_INFORME = { aprobada: 'aprobadas', por_aprobar: 'porAprobar', no_autorizada: 'noAutorizadas' };
+        function construirLibroExtrasObra(ExcelJS, rows, filtroDescripcion) {
+            const wb = new ExcelJS.Workbook();
+            wb.creator = 'Tarjeta de Tiempo INDIMON';
+            const conExtra = rows.filter(r => ((r.horas_extras_diurnas || 0) + (r.horas_extras_nocturnas || 0)) > 0);
+            const vacio = () => ({ ed: 0, en: 0, aprobadas: 0, porAprobar: 0, noAutorizadas: 0, otros: 0, dias: 0, cols: new Set() });
+            const sumar = (acc, r) => {
+                const ed = Number(r.horas_extras_diurnas) || 0, en = Number(r.horas_extras_nocturnas) || 0;
+                acc.ed += ed; acc.en += en; acc.dias++;
+                const b = BUCKETS_EXTRAS_INFORME[estadoExtras(r)];
+                if (b) acc[b] += ed + en; else acc.otros += ed + en;
+            };
+            const hoja = (nombre, titulo, cabeceras, filas, anchos) => {
+                const ws = wb.addWorksheet(nombre);
+                ws.addRow([titulo]).font = { bold: true, size: 14 };
+                ws.addRow([filtroDescripcion]).font = { italic: true, color: { argb: 'FF64748B' } };
+                ws.addRow([]);
+                const h = ws.addRow(cabeceras);
+                h.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+                h.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+                filas.forEach(f => ws.addRow(f));
+                ws.columns = anchos.map(w => ({ width: w }));
+                ws.views = [{ state: 'frozen', ySplit: 4 }];
+                return ws;
+            };
+            const r2 = (n) => Math.round(n * 100) / 100;
+            // 1) Por obra
+            const porObra = new Map();
+            conExtra.forEach(r => { const k = (r.obra || 'SIN OBRA').trim().toUpperCase(); if (!porObra.has(k)) porObra.set(k, { cliente: r.cliente || '', ...vacio() }); const a = porObra.get(k); sumar(a, r); a.cols.add(r.cedula); });
+            const filasObra = [...porObra.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([o, a]) => [o, a.cliente, a.cols.size, r2(a.ed), r2(a.en), r2(a.ed + a.en), r2(a.aprobadas), r2(a.porAprobar), r2(a.noAutorizadas), r2(a.otros)]);
+            const tot = filasObra.reduce((t, f) => f.map((v, i) => i < 2 ? '' : (typeof v === 'number' ? r2((t[i] || 0) + v) : '')), []);
+            filasObra.push(['TOTAL', '', '', ...tot.slice(3)]);
+            hoja('Por obra', 'Horas extra por obra', ['Obra', 'Cliente', 'Colaboradores', 'Extra diurna (h)', 'Extra nocturna (h)', 'Total extra (h)', 'Aprobadas (h)', 'Por aprobar (h)', 'No autorizadas (h)', 'Otros estados (h)'], filasObra, [44, 30, 14, 16, 16, 16, 14, 14, 16, 16]);
+            // 2) Colaborador y obra
+            const porCol = new Map();
+            conExtra.forEach(r => { const k = `${r.cedula}|${(r.obra || '').trim().toUpperCase()}`; if (!porCol.has(k)) porCol.set(k, { nombre: r.empleado_nombre || r.cedula, cedula: r.cedula, obra: (r.obra || 'SIN OBRA').trim().toUpperCase(), autoriza: new Set(), ...vacio() }); const a = porCol.get(k); sumar(a, r); if (r.autoriza) a.autoriza.add(r.autoriza); });
+            const filasCol = [...porCol.values()].sort((a, b) => a.nombre.localeCompare(b.nombre) || a.obra.localeCompare(b.obra)).map(a => [a.nombre, String(a.cedula), a.obra, [...a.autoriza].join(', '), a.dias, r2(a.ed), r2(a.en), r2(a.ed + a.en), r2(a.aprobadas), r2(a.porAprobar), r2(a.noAutorizadas), r2(a.otros)]);
+            hoja('Colaborador y obra', 'Horas extra por colaborador y obra', ['Colaborador', 'CC', 'Obra', 'Autoriza', 'Días con extra', 'Extra diurna (h)', 'Extra nocturna (h)', 'Total extra (h)', 'Aprobadas (h)', 'Por aprobar (h)', 'No autorizadas (h)', 'Otros estados (h)'], filasCol, [30, 14, 44, 18, 14, 16, 16, 16, 14, 14, 16, 16]);
+            // 3) Detalle diario
+            const filasDet = [...conExtra].sort((a, b) => (a.fecha || '').localeCompare(b.fecha || '') || (a.empleado_nombre || '').localeCompare(b.empleado_nombre || '')).map(r => [
+                r.fecha || '', r.empleado_nombre || r.cedula, String(r.cedula || ''), (r.obra || '').trim().toUpperCase(), r.autoriza || '', r.entrada || '', r.salida || '',
+                r2(Number(r.horas_extras_diurnas) || 0), r2(Number(r.horas_extras_nocturnas) || 0), r2((Number(r.horas_extras_diurnas) || 0) + (Number(r.horas_extras_nocturnas) || 0)),
+                ESTADO_EXTRAS_LEGIBLE[estadoExtras(r)] || 'SIN ESTADO' ]);
+            hoja('Detalle diario', 'Detalle diario de horas extra', ['Fecha', 'Colaborador', 'CC', 'Obra', 'Autoriza', 'Entrada', 'Salida', 'Extra diurna (h)', 'Extra nocturna (h)', 'Total extra (h)', 'Estado'], filasDet, [12, 30, 14, 44, 18, 10, 10, 16, 16, 14, 24]);
+            wb.calcProperties = { ...(wb.calcProperties || {}), fullCalcOnLoad: true };
+            return wb;
+        }
+        async function descargarExcelExtrasObra(rows, nombreArchivo, filtroDescripcion) {
+            const ExcelJS = await cargarExcelJS();
+            const buffer = await construirLibroExtrasObra(ExcelJS, rows, filtroDescripcion).xlsx.writeBuffer();
+            descargarBlobComoArchivo(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nombreArchivo);
+        }
+
         // Días de descanso remunerado y domingos perdidos de cada colaborador del Excel, con la MISMA función que pinta las
         // filas verdes/rojas del Consolidado (calcularDiasDescansoInferidoAdmin), mes por mes. Si algo falla, la tarjeta
         // sale igual, solo sin esas filas.
@@ -12947,6 +13025,24 @@
             return wb;
         }
 
+        // Informe de extras del Consolidado de Admin: lo que se ve en pantalla (mismos filtros de mes, colaborador y obra).
+        document.getElementById('btn-export-extras').addEventListener('click', async (e) => {
+            const btn = e.currentTarget;
+            const f = ultimoFiltradoConsolidado;
+            if (!f || !f.rows.length) return UI.showAlert('Nada que descargar', 'No hay registros en el Consolidado con estos filtros.', 'error');
+            if (f.soloRecientes) return UI.showAlert('Filtra por mes', 'Para el informe completo elige un mes en el filtro. Sin mes, solo hay registros recientes.', 'error');
+            const textoOriginal = btn.innerHTML;
+            btn.disabled = true; btn.innerHTML = '<i class="ph-bold ph-spinner animate-spin"></i> Armando el Excel…';
+            try {
+                const filtro = `Admin SSTA · mes ${f.mes || 'todos'}`;
+                await descargarExcelExtrasObra(f.rows, `Extras_${f.mes || 'todos'}.xlsx`, filtro);
+            } catch (err) {
+                console.error('No se pudo armar el Excel de extras:', err);
+                UI.showAlert('Error', 'No se pudo armar el Excel de extras. Inténtalo de nuevo.', 'error');
+            } finally {
+                btn.disabled = false; btn.innerHTML = textoOriginal;
+            }
+        });
         document.getElementById('btn-export-excel').addEventListener('click', async () => {
             try {
                 const cedulaFiltro = document.getElementById('filtro-colaborador').value;
