@@ -376,6 +376,8 @@
         .ad-persona:first-child { border-top: 0; }
         html.dark .ad-persona { border-color: #334155; }
         .ad-av { width: 36px; height: 36px; border-radius: 99px; background: #e0e7ff; color: #3730a3; font-weight: 800; font-size: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .dash-bloque > summary { list-style: none; } .dash-bloque > summary::-webkit-details-marker { display: none; }
+        .dash-bloque .dash-flecha { transition: transform .15s; } .dash-bloque[open] .dash-flecha { transform: rotate(180deg); }
         .ad-chip { font-size: 11px; font-weight: 700; padding: .2rem .6rem; border-radius: 99px; white-space: nowrap; }
         .ad-chip.verde { background: #dcfce7; color: #15803d; } .ad-chip.ambar { background: #fef3c7; color: #b45309; }
         .ad-chip.rojo { background: #ffe4e6; color: #be123c; } .ad-chip.gris { background: #f1f5f9; color: #475569; }
@@ -7440,6 +7442,8 @@
         }
         function htmlDashboardTarjetas(rows, { mes = '', titulo = '' } = {}) {
             const tarjetaD = (inner, extra = '') => `<div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 ${extra}">${inner}</div>`;
+            // Bloque desplegable (dic-2026): título siempre visible; el contenido se pliega con un toque.
+            const plegable = (titulo, inner, abierto = true) => `<details class="dash-bloque bg-white rounded-2xl shadow-sm border border-slate-200 p-4"${abierto ? ' open' : ''}><summary class="font-bold text-slate-800 cursor-pointer select-none flex items-center justify-between gap-2"><span>${titulo}</span><i class="ph-bold ph-caret-down dash-flecha text-slate-400"></i></summary><div class="mt-2">${inner}</div></details>`;
             if (!rows.length) return tarjetaD(`<p class="text-sm text-slate-500">No hay días registrados${mes ? ` en ${escapeHtml(mes)}` : ''}${titulo ? ` para ${escapeHtml(titulo)}` : ''}.</p>`);
             const ext = r => (Number(r.horas_extras_diurnas) || 0) + (Number(r.horas_extras_nocturnas) || 0);
             const hoyStr = getTodayStr();
@@ -7478,20 +7482,20 @@
             const topCol = [...cols.values()].map(c => ({ nombre: c.nombre, valor: c.ed + c.en, detalle: `${numDash(c.ed)} diurnas · ${numDash(c.en)} nocturnas` })).filter(i => i.valor > 0).sort((a, b) => b.valor - a.valor).slice(0, 10);
             const porSemana = [...semanas.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([l, v]) => ({ nombre: `Semana del ${fechaCortaMT(l)}`, valor: v }));
             html += `<div class="grid md:grid-cols-2 gap-3">`
-                + (obras.size > 1 ? tarjetaD(`<p class="font-bold text-slate-800 mb-2">Horas extra por obra</p>${barrasDash(porObra, 'h', 'Sin horas extra en el mes.')}`) : '')
-                + tarjetaD(`<p class="font-bold text-slate-800 mb-2">Colaboradores con más horas extra <span class="text-xs font-normal text-slate-500">(top 10)</span></p>${barrasDash(topCol, 'h', 'Sin horas extra en el mes.')}`)
-                + tarjetaD(`<p class="font-bold text-slate-800 mb-2">Horas extra por semana</p>${barrasDash(porSemana, 'h', 'Sin horas extra en el mes.')}`)
-                + tarjetaD(`<p class="font-bold text-slate-800 mb-2">Datos por revisar</p><ul class="text-sm text-slate-700 flex flex-col gap-1">
+                + (obras.size > 1 ? plegable(`Horas extra por obra <span class="text-xs font-normal text-slate-500">(${obras.size})</span>`, barrasDash(porObra, 'h', 'Sin horas extra en el mes.'), obras.size <= 8) : '')
+                + plegable('Colaboradores con más horas extra <span class="text-xs font-normal text-slate-500">(top 10)</span>', barrasDash(topCol, 'h', 'Sin horas extra en el mes.'))
+                + plegable('Horas extra por semana', barrasDash(porSemana, 'h', 'Sin horas extra en el mes.'))
+                + plegable('Datos por revisar', `<ul class="text-sm text-slate-700 flex flex-col gap-1">
                     <li>⚠ <b>${numDash(revisar, 0)}</b> ${revisar === 1 ? 'día' : 'días'} por revisar (salida olvidada, declarada o fuera de la geocerca)</li>
                     <li>⏳ <b>${numDash(porAprobar)} h</b> extra por aprobar</li>
                     <li>🔓 <b>${numDash(abiertos, 0)}</b> ${abiertos === 1 ? 'turno' : 'turnos'} de días anteriores sin cerrar</li>
                     <li>📍 <b>${numDash(sinGps, 0)}</b> ${sinGps === 1 ? 'entrada' : 'entradas'} sin GPS</li></ul>`)
                 + `</div>`;
             const filas = [...cols.values()].sort((a, b) => (b.ed + b.en) - (a.ed + a.en) || a.nombre.localeCompare(b.nombre));
-            html += tarjetaD(`<p class="font-bold text-slate-800 mb-2">Resumen por colaborador</p><div class="overflow-x-auto"><table class="w-full text-xs"><thead><tr class="text-left text-slate-500 border-b border-slate-200">
+            html += plegable(`Resumen por colaborador <span class="text-xs font-normal text-slate-500">(${filas.length})</span>`, `<div class="overflow-x-auto"><table class="w-full text-xs"><thead><tr class="text-left text-slate-500 border-b border-slate-200">
                 <th class="py-1 pr-2">Colaborador</th><th class="pr-2">Obra</th><th class="pr-2 text-right">Días</th><th class="pr-2 text-right">Ordinarias</th><th class="pr-2 text-right">Extra diurna</th><th class="pr-2 text-right">Extra nocturna</th><th class="pr-2 text-right">Tardanzas</th><th class="text-right">Por revisar</th></tr></thead><tbody>`
                 + filas.map(c => `<tr class="border-b border-slate-100"><td class="py-1 pr-2"><b class="text-slate-800">${escapeHtml(c.nombre)}</b><br><span class="text-slate-400">CC ${escapeHtml(String(c.cedula))}</span></td><td class="pr-2 text-slate-600">${escapeHtml([...c.obras].join(' · '))}</td><td class="pr-2 text-right tabular-nums">${c.dias}</td><td class="pr-2 text-right tabular-nums">${numDash(c.ord)}</td><td class="pr-2 text-right tabular-nums">${numDash(c.ed)}</td><td class="pr-2 text-right tabular-nums">${numDash(c.en)}</td><td class="pr-2 text-right tabular-nums">${c.tarde || '—'}</td><td class="text-right tabular-nums">${c.revisar || '—'}</td></tr>`).join('')
-                + `</tbody></table></div>`);
+                + `</tbody></table></div>`, filas.length <= 10);
             return html;
         }
         // Admin: lee el mes completo (todas las obras) una vez y filtra por obra en pantalla.
