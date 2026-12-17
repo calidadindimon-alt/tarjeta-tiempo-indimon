@@ -242,6 +242,18 @@ await caso(S, 'desactivado: NO ve las incapacidades', NO, () => getDocs(collecti
 await caso(A, 'Admin sí guarda la copia sin datos de salud', SI, () => setDoc(doc(admin, 'incapacidades_publicas/ip2'), incPub));
 await caso(A, 'Admin NO puede meter el diagnóstico en la copia', NO, () => setDoc(doc(admin, 'incapacidades_publicas/ip3'), { ...incPub, diagnostico: 'X' }));
 await caso(A, 'Admin sí borra la copia', SI, () => deleteDoc(doc(admin, 'incapacidades_publicas/ip2')));
+// Salarios para el formato GH-F-016 (dic-2026): solo los de quienes marcaron en SUS obras.
+const salBodega = { sueldo_base: 2000000, tarifa_hora: null, tipo_vinculacion: 'Directo', obras: ['BODEGA'], actualizado: '2026-12-17' };
+await caso(A, 'Admin sí comparte el salario de un colaborador', SI, () => setDoc(doc(admin, 'salarios_supervisores/111'), salBodega));
+await caso(A, 'Admin sí comparte el de alguien de otra obra', SI, () => setDoc(doc(admin, 'salarios_supervisores/222'), { ...salBodega, obras: ['PLANTA NORTE'] }));
+await caso(A, 'Admin NO puede meter otros datos (PIN, correo…) en la copia', NO, () => setDoc(doc(admin, 'salarios_supervisores/333'), { ...salBodega, pin: '1234' }));
+await caso(S, 'sí lee el salario de quien trabajó en SU obra', SI, () => getDoc(doc(sup, 'salarios_supervisores/111')));
+await caso(S, 'NO lee el salario de quien trabajó en otra obra', NO, () => getDoc(doc(sup, 'salarios_supervisores/222')));
+await caso(S, 'NO cambia un salario', NO, () => updateDoc(doc(sup, 'salarios_supervisores/111'), { sueldo_base: 9000000 }));
+await caso(S, 'desactivado: NO lee salarios', NO, () => getDoc(doc(supOff, 'salarios_supervisores/111')));
+await caso(C, 'un colaborador NO lee salarios de la copia', NO, () => getDoc(doc(ana, 'salarios_supervisores/111')));
+await caso(G, 'sin sesión NO lee salarios', NO, () => getDoc(doc(anon, 'salarios_supervisores/111')));
+await caso(A, 'Admin sí borra la copia del salario', SI, () => deleteDoc(doc(admin, 'salarios_supervisores/222')));
 // Corregir el horario (dic-2026): días cerrados de SU obra, de los últimos 15 días, solo horas.
 const HACE3 = diaColombia(-3), HACE20 = diaColombia(-20);
 await env.withSecurityRulesDisabled(async (ctx) => {
