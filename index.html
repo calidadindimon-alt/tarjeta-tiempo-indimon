@@ -3589,7 +3589,9 @@
         const semanaReposicion35 = (fecha) => !!fecha && fecha >= FECHA_INICIO_REPOSICION_35 && semanaConMetaFestivo35(fecha);
         function estadoSemana35(regs, fecha) {
             const [lunes, domingo] = getRangoSemana(fecha);
-            const cerrados = (regs || []).filter(r => r.fecha >= lunes && r.fecha <= domingo && r.estado === 'completado');
+            // Cuentan los días cerrados y también los "por revisar" con horas (p. ej. fuera de la geocerca: las horas ya están
+            // calculadas, solo falta aprobar DÓNDE). Antes solo contaban los aprobados y salía gente "debiendo" un día entero.
+            const cerrados = (regs || []).filter(r => r.fecha >= lunes && r.fecha <= domingo && (r.estado === 'completado' || r.estado === 'requiere_revision_admin'));
             const meta = metaSemanalOrdinaria(fecha, cerrados.filter(r => horasTrabajadasRegistro(r) > 0).map(r => r.fecha));
             const ord = Math.round(cerrados.reduce((a, r) => a + (r.horas_ordinarias || 0) + horasPermisoParaMeta(r), 0) * 100) / 100;
             return { lunes, domingo, meta, ord, faltan: Math.max(0, Math.round((meta - ord) * 100) / 100) };
@@ -7782,6 +7784,41 @@
         const esDiaPropioSupervisor = (r) => !!supPerfil?.cedula && String(r?.ref?.parent?.parent?.id || r?.cedula || '') === String(supPerfil.cedula);
         const necesitaVistoBueno = (r) => !r.extras_supervisor || Math.abs((r.extras_supervisor.horas || 0) - horasExtraDe(r)) > 0.005;
 
+        // Semanas de 35 h: el panel del supervisor solo trae los 400 días más recientes de cada obra (45 días), y en una obra
+        // grande eso deja por fuera días de semanas pasadas (BUG 17-dic: salían colaboradores "debiendo" un día entero). Para
+        // las cuentas de 35 h se lee la SEMANA COMPLETA de cada obra aparte (sin límite), y encima se ponen los datos en vivo.
+        const sup35Cache = new Map(); // `${obra}|${lunes}` -> { estado: 'cargando' | 'ok' | 'error', regs }
+        async function leerSemanaObraSup(obra, lunes) {
+            const domingo = getRangoSemana(lunes)[1];
+            const snap = await getDocs(query(collectionGroup(db, 'registros'), where('obra', '==', obra), where('fecha', '>=', lunes), where('fecha', '<=', domingo), orderBy('fecha', 'desc')));
+            return snap.docs.map(registroAdmin);
+        }
+        function mezclarConVivo(regs, lunes) {
+            const domingo = getRangoSemana(lunes)[1];
+            const porRuta = new Map(regs.map(r => [r.ref.path, r]));
+            [...supRegs.values()].flat().filter(r => r.fecha >= lunes && r.fecha <= domingo).forEach(r => porRuta.set(r.ref.path, r));
+            return [...porRuta.values()];
+        }
+        // Días de la semana en las obras del supervisor: { listo, error, regs }. Si aún no están, los pide y vuelve a pintar.
+        function regsSemana35Sup(lunes) {
+            let listo = true, error = false; const regs = [];
+            (supPerfil?.obras || []).forEach(obra => {
+                const k = `${obra}|${lunes}`, c = sup35Cache.get(k);
+                if (!c) {
+                    listo = false;
+                    sup35Cache.set(k, { estado: 'cargando', regs: [] });
+                    leerSemanaObraSup(obra, lunes)
+                        .then(rs => sup35Cache.set(k, { estado: 'ok', regs: rs }))
+                        .catch(e => { console.warn('Supervisor: no se pudo leer la semana de 35 h', obra, lunes, e); sup35Cache.set(k, { estado: 'error', regs: [] }); })
+                        .finally(() => renderSupervisor());
+                } else if (c.estado === 'cargando') listo = false;
+                else { if (c.estado === 'error') error = true; regs.push(...c.regs); }
+            });
+            return { listo, error, regs: mezclarConVivo(regs, lunes) };
+        }
+        const deCedula = (regs, cedula) => regs.filter(r => r.ref.parent.parent.id === cedula);
+        const diasPorRevisar = (regs) => regs.filter(r => r.estado === 'requiere_revision_admin').length;
+
         function barra35(est, color) {
             const pct = est.meta ? Math.min(100, est.ord / est.meta * 100) : 0;
             return `<div class="h-1.5 rounded-full bg-slate-200 mt-1.5 overflow-hidden"><div class="h-full rounded-full ${color}" style="width:${pct.toFixed(0)}%"></div></div>`;
@@ -7800,17 +7837,20 @@
             const semanas = [...new Set(todos.filter(r => semanaReposicion35(r.fecha) && r.fecha <= hoyF).map(r => getRangoSemana(r.fecha)[0]))].sort().reverse();
             if (!semanas.length) return '';
             let inner = `<p class="font-bold text-slate-800 flex items-center gap-2"><i class="ph-bold ph-hourglass-medium text-amber-600"></i> Semanas con festivo (meta 35 h)</p>
-                <p class="text-[11px] text-slate-500 mt-1">Quién completó las 35 h y a quién le faltan. Las extras con tu visto bueno completan primero las 35 h.</p>`;
+                <p class="text-[11px] text-slate-500 mt-1">Quién completó las 35 h y a quién le faltan. Las extras con tu visto bueno completan primero las 35 h. Solo cuenta los días marcados en tus obras (los días por revisar cuentan con sus horas).</p>`;
             semanas.forEach((lunes, i) => {
                 const domingo = getRangoSemana(lunes)[1];
                 const enCurso = domingo >= hoyF;
+                const sem = regsSemana35Sup(lunes);
+                if (!sem.listo) { inner += `<p class="text-[12px] text-slate-500 mt-2">Semana del ${escapeHtml(diaCortoEs(lunes))}: calculando con todos los días…</p>`; return; }
                 const porPersona = new Map();
-                todos.filter(r => r.fecha >= lunes && r.fecha <= domingo).forEach(r => { const c = r.ref.parent.parent.id; if (!porPersona.has(c)) porPersona.set(c, []); porPersona.get(c).push(r); });
-                const filas = [...porPersona.entries()].map(([c, rs]) => ({ nombre: rs[0].empleado_nombre || c, est: estadoSemana35(todos.filter(x => x.ref.parent.parent.id === c), lunes) }))
+                sem.regs.forEach(r => { const c = r.ref.parent.parent.id; if (!porPersona.has(c)) porPersona.set(c, []); porPersona.get(c).push(r); });
+                const filas = [...porPersona.entries()].map(([c, rs]) => ({ nombre: rs.find(x => x.empleado_nombre)?.empleado_nombre || c, est: estadoSemana35(rs, lunes), revisar: diasPorRevisar(rs) }))
                     .sort((a, b) => b.est.faltan - a.est.faltan || a.nombre.localeCompare(b.nombre));
+                if (sem.error) inner += `<p class="text-[11px] text-rose-700 mt-2">No se pudo leer toda la semana del ${escapeHtml(diaCortoEs(lunes))}: las cuentas pueden estar incompletas. Revisa tu conexión.</p>`;
                 const faltan = filas.filter(f => f.est.faltan > 0).length;
                 inner += `<details class="dash-bloque mt-2" ${i === 0 ? 'open' : ''}><summary class="cursor-pointer text-[12px] font-bold text-slate-700 py-1">Semana del ${escapeHtml(diaCortoEs(lunes))}${enCurso ? ' (en curso)' : ''} · ${filas.length - faltan} completaron · ${faltan} con horas pendientes</summary>
-                    <div class="divide-y divide-slate-100">${filas.map(f => `<div class="flex items-center justify-between gap-2 py-1.5 text-[12px]"><span class="min-w-0 truncate text-slate-800">${escapeHtml(f.nombre)}</span>${f.est.faltan > 0
+                    <div class="divide-y divide-slate-100">${filas.map(f => `<div class="flex items-center justify-between gap-2 py-1.5 text-[12px]"><span class="min-w-0 truncate text-slate-800">${escapeHtml(f.nombre)}${f.revisar ? ` <span class="text-[10px] text-amber-700">· ${f.revisar} día${f.revisar === 1 ? '' : 's'} por revisar</span>` : ''}</span>${f.est.faltan > 0
                         ? `<span class="font-bold ${enCurso ? 'text-amber-700' : 'text-rose-700'} whitespace-nowrap">${enCurso ? 'va en' : 'le faltan'} ${textoHorasCorto(enCurso ? f.est.ord : f.est.faltan)}${enCurso ? ` de ${textoHorasCorto(f.est.meta)}` : ''}</span>`
                         : '<span class="font-bold text-emerald-700 whitespace-nowrap">✔ completó</span>'}</div>`).join('')}</div></details>`;
             });
@@ -7866,7 +7906,9 @@
                         const faltanPorSemana = new Map();
                         const reponePorRuta = new Map();
                         [...new Set(rs.filter(r => semanaReposicion35(r.fecha)).map(r => getRangoSemana(r.fecha)[0]))].forEach(lunes => {
-                            const est = estadoSemana35(suyos, lunes);
+                            const sem = regsSemana35Sup(lunes);
+                            if (!sem.listo) { inner += `<p class="text-[11px] text-slate-500 my-1.5">Calculando la semana de 35 h con todos los días…</p>`; return; }
+                            const est = estadoSemana35(deCedula(sem.regs, cedulaP), lunes);
                             faltanPorSemana.set(lunes, est.faltan);
                             // Qué días usará el visto bueno para completar las 35 h (en orden, hasta lo que falta).
                             let resta = est.faltan;
@@ -8070,9 +8112,18 @@
                         if (!grupos.has(k)) grupos.set(k, []);
                         grupos.get(k).push(r);
                     });
+                    // La semana COMPLETA de cada obra, leída en este momento (no los días que ya traía el panel).
+                    const semanasFrescas = new Map();
+                    for (const k of grupos.keys()) {
+                        const lunes = k.split('|')[1];
+                        if (semanasFrescas.has(lunes)) continue;
+                        const listas = await Promise.all((supPerfil.obras || []).map(o => leerSemanaObraSup(o, lunes)));
+                        (supPerfil.obras || []).forEach((o, i) => sup35Cache.set(`${o}|${lunes}`, { estado: 'ok', regs: listas[i] }));
+                        semanasFrescas.set(lunes, mezclarConVivo(listas.flat(), lunes));
+                    }
                     grupos.forEach((rs, k) => {
-                        const cedula = k.split('|')[0];
-                        const suyos = [...todos.values()].filter(x => x.ref.parent.parent.id === cedula);
+                        const [cedula, lunes] = k.split('|');
+                        const suyos = deCedula(semanasFrescas.get(lunes) || [], cedula);
                         let { faltan } = estadoSemana35(suyos, rs[0].fecha);
                         let movidas = 0;
                         rs.sort((a, b) => (a.fecha || '').localeCompare(b.fecha || '')).forEach(r => {
