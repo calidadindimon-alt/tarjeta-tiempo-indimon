@@ -331,14 +331,24 @@ caso('60. La hora del supervisor es solo de SU obra: otra obra el mismo día sig
   reg: { fecha: '2026-11-21', obra: 'OTRA', entrada: '07:00', salida: '15:00' }, tope: 42,
 }, { ord: 0, extD: 7.5, extN: 0, ...t0, minutosTarde: 0, horasDescontadasTardanza: 0 });
 
-// Semana con un festivo desde dic-2026 (meta 35 h): lo de después del horario es ordinario hasta completar 35 h.
+// Semana con un festivo desde dic-2026 (meta 35 h). Decisión del 17-dic-2026 (aplica desde el 01-dic): lo de después del
+// horario sale como EXTRA; solo pasa a ordinario lo que el supervisor usó para completar las 35 h (horas_reponen_meta).
 const tz = { minutosTarde: 0, horasDescontadasTardanza: 0, ...t0 };
-caso('61. Viernes 11-dic-2026 (semana del festivo 8-dic), obra sale 16:30, sale 17:00 con 25,5 h acumuladas -> 8,5 ordinarias, 0 extra', {
+caso('61. Viernes 11-dic-2026 (semana del festivo 8-dic), obra sale 16:30, sale 17:00, sin visto bueno -> 8 ordinarias, 0,5 extra', {
   catalogos: CORRUGADOS, reg: { fecha: '2026-12-11', obra: 'CORR', entrada: '07:30', salida: '17:00' }, tope: 35 - 25.5,
+}, { ord: 8, extD: 0.5, extN: 0, ...tz });
+caso('61b. Mismo viernes con 0,5 h repuestas por el supervisor -> 8,5 ordinarias, 0 extra', {
+  catalogos: CORRUGADOS, reg: { fecha: '2026-12-11', obra: 'CORR', entrada: '07:30', salida: '17:00', horas_reponen_meta: 0.5 }, tope: 35 - 25.5,
 }, { ord: 8.5, extD: 0, extN: 0, ...tz });
-caso('62. Mismo viernes saliendo 18:00 -> máximo 9 h ordinarias al día, 0,5 extra', {
+caso('62. Mismo viernes saliendo 18:00, sin visto bueno -> 8 ordinarias, 1,5 extra', {
   catalogos: CORRUGADOS, reg: { fecha: '2026-12-11', obra: 'CORR', entrada: '07:30', salida: '18:00' }, tope: 35 - 25.5,
+}, { ord: 8, extD: 1.5, extN: 0, ...tz });
+caso('62b. Saliendo 18:00 con 1,5 h repuestas -> máximo 9 h ordinarias al día, 0,5 extra', {
+  catalogos: CORRUGADOS, reg: { fecha: '2026-12-11', obra: 'CORR', entrada: '07:30', salida: '18:00', horas_reponen_meta: 1.5 }, tope: 35 - 25.5,
 }, { ord: 9, extD: 0.5, extN: 0, ...tz });
+caso('62c. Repuestas 1 h pero solo le faltaban 0,5 h a la semana (tope 8,5) -> 8,5 ordinarias, 1 extra', {
+  catalogos: CORRUGADOS, reg: { fecha: '2026-12-11', obra: 'CORR', entrada: '07:30', salida: '18:00', horas_reponen_meta: 1 }, tope: 8.5,
+}, { ord: 8.5, extD: 1, extN: 0, ...tz });
 caso('63. Semana del festivo pero ya completó las 35 h (tope 8) -> lo de después del horario sí es extra', {
   catalogos: CORRUGADOS, reg: { fecha: '2026-12-11', obra: 'CORR', entrada: '07:30', salida: '17:00' }, tope: 8,
 }, { ord: 8, extD: 0.5, extN: 0, ...tz });
