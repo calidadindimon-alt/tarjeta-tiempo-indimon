@@ -13239,6 +13239,7 @@
             // La cédula va como número (sin el triangulito verde de "número guardado como texto").
             const ccNum = (c) => (/^\d{1,15}$/.test(String(c || '')) ? Number(c) : String(c || ''));
             const HORAS_FMT = 'General;-General;"-"';
+            const DIA_LARGO_GH = 12, EXTRA_ALTA_GH = 4;
             const wb = new ExcelJS.Workbook();
             wb.creator = 'Tarjeta de Tiempo INDIMON';
             const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -13255,7 +13256,7 @@
                 const domH = r2(r.horas_dominicales != null ? r.horas_dominicales : (dom ? (r.horas_ordinarias || 0) : 0));
                 const v = { hed: dom ? 0 : ed, rn: r2(r.horas_recargo_nocturno), hen: dom ? 0 : en, dom: domH, heddf: dom ? ed : 0, hendf: dom ? en : 0 };
                 const est = (ed + en) > 0 ? (ESTADO_EXTRAS_LEGIBLE[estadoExtras(r)] || 'SIN ESTADO') : 'SIN EXTRA';
-                return { r, v, est, total: r2(ed + en) };
+                return { r, v, est, total: r2(ed + en), trabajadas: r2((Number(r.horas_ordinarias) || 0) + ed + en) };
             }).filter(x => Object.values(x.v).some(n => n > 0))
               .sort((a, b) => a.r.fecha.localeCompare(b.r.fecha) || (a.r.empleado_nombre || '').localeCompare(b.r.empleado_nombre || ''));
 
@@ -13265,7 +13266,11 @@
                 if (!colaboradores.has(k)) colaboradores.set(k, { nombre: r.empleado_nombre || k, cedula: k, obras: new Set() });
                 colaboradores.get(k).obras.add(obraDe(r));
             });
-            const listaCol = [...colaboradores.values()].sort((a, b) => a.nombre.localeCompare(b.nombre));
+            // Obra principal de cada uno (donde tiene más días): ordena el Calendario por obra y luego por nombre.
+            const diasPorObra = new Map();
+            filas.forEach(({ r }) => { const k = `${r.cedula}|${obraDe(r)}`; diasPorObra.set(k, (diasPorObra.get(k) || 0) + 1); });
+            colaboradores.forEach(p => { p.principal = [...p.obras].sort((a, b) => (diasPorObra.get(`${p.cedula}|${b}`) || 0) - (diasPorObra.get(`${p.cedula}|${a}`) || 0) || a.localeCompare(b))[0]; });
+            const listaCol = [...colaboradores.values()].sort((a, b) => a.principal.localeCompare(b.principal) || a.nombre.localeCompare(b.nombre));
             const obras = [...new Set(filas.map(x => obraDe(x.r)))].sort();
             const fechas = [...new Set(filas.map(x => x.r.fecha))].sort();
 
@@ -13290,40 +13295,44 @@
             wsD.getCell('A2').font = { italic: true, color: { argb: 'FF64748B' } };
             wsD.getCell('A3').value = 'La columna ACTIVIDAD se puede escribir: sale en el Registro cuando eliges un solo día.';
             wsD.getCell('A3').font = { color: { argb: 'FF92400E' } };
-            const cabD = ['Fecha', 'Día', 'Colaborador', 'CC', 'Obra', 'Autoriza', 'Entrada', 'Salida', 'Extra diurna (1,25)', 'Recargo nocturno (1,35)', 'Extra nocturna (1,75)', 'Dominical/festivo (1,9)', 'Extra diurna dom/fest (2,15)', 'Extra nocturna dom/fest (2,65)', 'Estado de las extras', 'ACTIVIDAD DESARROLLADA', 'clave', 'Total extra (h)'];
+            const cabD = ['Fecha', 'Día', 'Colaborador', 'CC', 'Obra', 'Autoriza', 'Entrada', 'Salida', 'Extra diurna (1,25)', 'Recargo nocturno (1,35)', 'Extra nocturna (1,75)', 'Dominical/festivo (1,9)', 'Extra diurna dom/fest (2,15)', 'Extra nocturna dom/fest (2,65)', 'Estado de las extras', 'ACTIVIDAD DESARROLLADA', 'clave', 'Total extra (h)', 'Horas trabajadas del día'];
             const hD = wsD.getRow(5); hD.values = cabD;
             hD.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = relleno(AZUL); c.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' }; c.border = borde; });
             hD.height = 60;
-            filas.forEach(({ r, v, est, total }, i) => {
+            filas.forEach(({ r, v, est, total, trabajadas }, i) => {
                 const row = wsD.getRow(6 + i);
                 row.values = [r.fecha, etiquetaDia(r.fecha), r.empleado_nombre || '', ccNum(r.cedula), obraDe(r), r.autoriza || '', r.entrada || '', r.salida || '',
-                    v.hed, v.rn, v.hen, v.dom, v.heddf, v.hendf, est, '', `${r.cedula}|${etiquetaDia(r.fecha)}`, total];
+                    v.hed, v.rn, v.hen, v.dom, v.heddf, v.hendf, est, '', `${r.cedula}|${etiquetaDia(r.fecha)}`, total, trabajadas];
                 row.getCell(16).fill = relleno(AMARILLO);
                 if (r.es_dominical_festivo) row.getCell(2).font = { bold: true, color: { argb: 'FFC00000' } };
             });
             const ultD = Math.max(6, 5 + filas.length);
             wsD.columns = [12, 18, ancho(filas.map(x => x.r.empleado_nombre), 24, 48), 13, ancho(filas.map(x => obraDe(x.r)), 24, 60), ancho(filas.map(x => x.r.autoriza), 10, 34),
-                9, 9, 12, 12, 12, 12, 13, 13, 24, 40, 6, 11].map(w => ({ width: w }));
+                9, 9, 12, 12, 12, 12, 13, 13, 24, 40, 6, 11, 12].map(w => ({ width: w }));
             for (let f = 6; f <= ultD; f++) { wsD.getCell(f, 4).numFmt = '0'; wsD.getCell(f, 4).alignment = { horizontal: 'center' }; for (let c = 9; c <= 14; c++) wsD.getCell(f, c).numFmt = 'General'; }
             wsD.pageSetup.printTitlesRow = '5:5';
             wsD.getColumn(17).hidden = true;
-            wsD.autoFilter = { from: { row: 5, column: 1 }, to: { row: ultD, column: 18 } };
+            wsD.autoFilter = { from: { row: 5, column: 1 }, to: { row: ultD, column: 19 } };
+            // Días muy largos (más de DIA_LARGO_GH h trabajadas, p. ej. 04:30–23:30): toda la fila en rojo para revisarla.
+            wsD.addConditionalFormatting({ ref: `A6:S${ultD}`, rules: [{ type: 'expression', formulae: [`$S6>${DIA_LARGO_GH}`], style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FFFFC7CE' } }, font: { color: { argb: 'FF9C0006' }, bold: true } } }] });
+            wsD.getCell('A4').value = `En rojo: días de más de ${DIA_LARGO_GH} h trabajadas (revísalos: puede ser un olvido de marcar la salida).`;
+            wsD.getCell('A4').font = { size: 9, color: { argb: 'FF9C0006' } };
             const rg = (col) => `Datos!$${col}$6:$${col}$${ultD}`;
 
             // ---- Hoja Registro (formato GH-F-016) ----
             const ws = wsR;
             const anchoCargo = ancho(listaCol.map(p => (perfiles.get(p.cedula) || {}).cargo), 14, 34);
             const anchoCentro = ancho(listaCol.map(p => [...p.obras].join(' / ')).concat(obras), 26, 60);
-            [5, ancho(listaCol.map(p => p.nombre), 30, 48), 13, 7, 7, anchoCargo, 13, 11, 30, 8, 10, 8, 10, 8, 10, 8, 10, 8, 10, 8, 10, 14, anchoCentro].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+            [5, ancho(listaCol.map(p => p.nombre), 30, 48), 13, 7, 7, anchoCargo, 13, 11, 30, 8, 10, 8, 10, 8, 10, 8, 10, 8, 10, 8, 10, 14, anchoCentro, 10].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
             ws.pageSetup.printTitlesRow = '12:13';
-            ['X', 'Y'].forEach(c => { ws.getColumn(c).hidden = true; });
+            ['Y', 'Z'].forEach(c => { ws.getColumn(c).hidden = true; });
             for (let f = 1; f <= 8; f++) ws.getRow(f).height = 12;
             ws.mergeCells('A1:C8'); ws.mergeCells('D1:T8');
             const t = ws.getCell('D1'); t.value = 'REGISTRO HORAS EXTRAS'; t.font = { bold: true, size: 16 }; t.alignment = { horizontal: 'center', vertical: 'middle' };
-            [['U1:W2', 'Página: 1 de 1'], ['U3:W4', 'Versión: 1'], ['U5:W6', 'Codigo:  GH-F-016'], ['U7:W8', 'Fecha: 24/07/2025']].forEach(([rango, txt]) => {
+            [['U1:X2', 'Página: 1 de 1'], ['U3:X4', 'Versión: 1'], ['U5:X6', 'Codigo:  GH-F-016'], ['U7:X8', 'Fecha: 24/07/2025']].forEach(([rango, txt]) => {
                 ws.mergeCells(rango); const c = ws.getCell(rango.split(':')[0]); c.value = txt; c.font = { bold: true, size: 9 }; c.alignment = { vertical: 'middle', horizontal: 'left' };
             });
-            for (let f = 1; f <= 8; f++) for (let c = 1; c <= 23; c++) ws.getCell(f, c).border = borde;
+            for (let f = 1; f <= 8; f++) for (let c = 1; c <= 24; c++) ws.getCell(f, c).border = borde;
             if (logo) {
                 const id = wb.addImage(logo);
                 ws.addImage(id, { tl: { col: 0.3, row: 0.6 }, ext: { width: 200, height: 57 } });
@@ -13366,7 +13375,8 @@
             });
             ws.mergeCells('V12:V13'); ws.getCell('V12').value = 'TOTAL LIQUIDADO';
             ws.mergeCells('W12:W13'); ws.getCell('W12').value = 'CENTRO DE TRABAJO';
-            for (const f of [12, 13]) for (let c = 1; c <= 23; c++) {
+            ws.mergeCells('X12:X13'); ws.getCell('X12').value = 'DÍAS CON EXTRA';
+            for (const f of [12, 13]) for (let c = 1; c <= 24; c++) {
                 const cell = ws.getCell(f, c);
                 cell.font = { bold: true, size: 9, color: { argb: c >= 10 && c <= 21 && f === 12 && (c % 2 === 0) ? 'FF000000' : 'FF000000' } };
                 cell.fill = relleno(c >= 10 && c <= 21 ? NARANJA : GRIS); cell.border = borde;
@@ -13374,44 +13384,69 @@
             }
             ws.getRow(13).height = 26;
 
+            // Una fila por colaborador y obra (CENTRO DE TRABAJO), agrupadas por obra con su SUBTOTAL (dic-2026). Cada fila solo
+            // suma las horas de SU obra; si arriba se elige una obra, las demás quedan en cero (en gris).
             const ini = 14;
-            listaCol.forEach((p, i) => {
-                const f = ini + i, row = ws.getRow(f);
-                const perfil = perfiles.get(p.cedula) || {};
-                const contratista = perfil.tipo_vinculacion === 'Contratista';
-                row.getCell(1).value = i + 1;
-                row.getCell(2).value = p.nombre;
-                row.getCell(3).value = ccNum(p.cedula); row.getCell(3).numFmt = '0';
-                row.getCell(6).value = perfil.cargo || '';
-                if (!contratista && Number(perfil.sueldo_base) > 0) row.getCell(7).value = Number(perfil.sueldo_base);
-                row.getCell(8).value = (contratista && Number(perfil.tarifa_hora) > 0) ? Number(perfil.tarifa_hora) : { formula: `IF(N($G${f})=0,"",$G${f}/30/$S$10)` };
-                row.getCell(9).value = { formula: `IF($I$10="TODOS","",IFERROR(INDEX(${rg('P')},MATCH($C${f}&"|"&$I$10,${rg('Q')},0))&"",""))` };
-                FACT.forEach(([col, , , dcol, conEstado]) => {
-                    const crit = `${rg(dcol)},${rg('D')},$C${f},${rg('E')},$Y$10,${rg('B')},$Y$11${conEstado ? `,${rg('O')},$Y$12` : ''}`;
-                    row.getCell(col).value = { formula: `SUMIFS(${crit})` };
-                    row.getCell(col + 1).value = { formula: `IF($H${f}="","",$H${f}*${ws.getCell(12, col).address.replace(/([A-Z]+)(\d+)/, '$$$1$$$2')})` };
+            const q = (t) => String(t).replace(/"/g, '""');
+            const grupos = obras.map(o => ({ obra: o, gente: listaCol.filter(p => p.obras.has(o)).sort((a, b) => a.nombre.localeCompare(b.nombre)) })).filter(g => g.gente.length);
+            let f = ini, item = 0;
+            const filasSubtotal = [], filasPersona = [];
+            const estiloFila = (row, ultCol = 24) => { for (let c = 1; c <= ultCol; c++) { const cell = row.getCell(c); cell.border = borde; if (!cell.font || !cell.font.bold) cell.font = { size: 9 }; } };
+            grupos.forEach(({ obra, gente }) => {
+                const desde = f;
+                const activa = `OR($C$10="TODAS",$C$10="${q(obra)}")`;
+                gente.forEach(p => {
+                    const row = ws.getRow(f);
+                    const perfil = perfiles.get(p.cedula) || {};
+                    const contratista = perfil.tipo_vinculacion === 'Contratista';
+                    row.getCell(1).value = ++item;
+                    row.getCell(2).value = p.nombre;
+                    row.getCell(3).value = ccNum(p.cedula); row.getCell(3).numFmt = '0';
+                    row.getCell(6).value = perfil.cargo || '';
+                    if (!contratista && Number(perfil.sueldo_base) > 0) row.getCell(7).value = Number(perfil.sueldo_base);
+                    row.getCell(8).value = (contratista && Number(perfil.tarifa_hora) > 0) ? Number(perfil.tarifa_hora) : { formula: `IF(N($G${f})=0,"",$G${f}/30/$S$10)` };
+                    row.getCell(9).value = { formula: `IF($I$10="TODOS","",IFERROR(INDEX(${rg('P')},MATCH($C${f}&"|"&$I$10,${rg('Q')},0))&"",""))` };
+                    FACT.forEach(([col, , , dcol, conEstado]) => {
+                        const crit = `${rg(dcol)},${rg('D')},$C${f},${rg('E')},"${q(obra)}",${rg('B')},$Y$11${conEstado ? `,${rg('O')},$Y$12` : ''}`;
+                        row.getCell(col).value = { formula: `IF(${activa},SUMIFS(${crit}),0)` };
+                        row.getCell(col + 1).value = { formula: `IF($H${f}="","",$H${f}*${ws.getCell(12, col).address.replace(/([A-Z]+)(\d+)/, '$$$1$$$2')})` };
+                    });
+                    row.getCell(22).value = { formula: `IF($H${f}="","",${FACT.map(([c]) => `${ws.getCell(f, c).address}*N(${ws.getCell(f, c + 1).address})`).join('+')})` };
+                    row.getCell(23).value = obra;
+                    row.getCell(24).value = { formula: `IF(${activa},COUNTIFS(${rg('D')},$C${f},${rg('E')},"${q(obra)}",${rg('B')},$Y$11,${rg('O')},$Y$12,${rg('R')},">0"),0)` };
+                    row.getCell(26).value = { formula: FACT.map(([c]) => ws.getCell(f, c).address).join('+') };
+                    estiloFila(row);
+                    for (let c = 1; c <= 24; c++) row.getCell(c).alignment = { vertical: 'middle', horizontal: [2, 6, 9, 23].includes(c) ? 'left' : 'center', wrapText: [6, 9, 23].includes(c) };
+                    row.getCell(7).numFmt = '$ #,##0'; row.getCell(8).numFmt = '$ #,##0';
+                    FACT.forEach(([col]) => { row.getCell(col).numFmt = HORAS_FMT; row.getCell(col + 1).numFmt = '$ #,##0'; row.getCell(col).fill = relleno('FFFDE9D9'); });
+                    row.getCell(22).numFmt = '$ #,##0'; row.getCell(22).font = { size: 9, bold: true };
+                    row.getCell(24).numFmt = HORAS_FMT;
+                    [4, 5, 6, 7].forEach(c => { if (!row.getCell(c).value) row.getCell(c).fill = relleno('FFFFFBEB'); });
+                    filasPersona.push(f);
+                    f++;
                 });
-                row.getCell(22).value = { formula: `IF($H${f}="","",${FACT.map(([c]) => `${ws.getCell(f, c).address}*N(${ws.getCell(f, c + 1).address})`).join('+')})` };
-                row.getCell(23).value = { formula: `IF($C$10="TODAS","${[...p.obras].join(' / ').replace(/"/g, "'")}",$C$10)` };
-                row.getCell(24).value = { formula: FACT.map(([c]) => ws.getCell(f, c).address).join('+') };
-                for (let c = 1; c <= 23; c++) {
-                    const cell = row.getCell(c); cell.border = borde; cell.font = { size: 9 };
-                    cell.alignment = { vertical: 'middle', horizontal: [2, 6, 9, 23].includes(c) ? 'left' : 'center', wrapText: [6, 9, 23].includes(c) };
-                }
-                row.getCell(7).numFmt = '$ #,##0'; row.getCell(8).numFmt = '$ #,##0';
-                FACT.forEach(([col]) => { row.getCell(col).numFmt = HORAS_FMT; row.getCell(col + 1).numFmt = '$ #,##0'; row.getCell(col).fill = relleno('FFFDE9D9'); });
-                row.getCell(22).numFmt = '$ #,##0'; row.getCell(22).font = { size: 9, bold: true };
-                [4, 5, 6, 7].forEach(c => { if (!row.getCell(c).value) row.getCell(c).fill = relleno('FFFFFBEB'); });
+                const hasta = f - 1, sub = ws.getRow(f);
+                ws.mergeCells(f, 1, f, 9);
+                sub.getCell(1).value = `SUBTOTAL ${obra}`;
+                FACT.forEach(([col]) => { sub.getCell(col).value = { formula: `SUM(${ws.getCell(desde, col).address}:${ws.getCell(hasta, col).address})` }; sub.getCell(col).numFmt = HORAS_FMT; });
+                sub.getCell(22).value = { formula: `SUM(V${desde}:V${hasta})` }; sub.getCell(22).numFmt = '$ #,##0;-$ #,##0;"-"';
+                sub.getCell(23).value = obra;
+                sub.getCell(24).value = { formula: `SUM(X${desde}:X${hasta})` }; sub.getCell(24).numFmt = HORAS_FMT;
+                for (let c = 1; c <= 24; c++) { const cell = sub.getCell(c); cell.font = { bold: true, size: 9, color: { argb: AZUL } }; cell.fill = relleno('FFDDEBF7'); cell.border = borde; cell.alignment = { horizontal: c === 1 ? 'right' : (c === 23 ? 'left' : 'center'), vertical: 'middle', wrapText: c === 23 }; }
+                filasSubtotal.push(f);
+                f++;
             });
-            const fin = ini + Math.max(listaCol.length, 1) - 1;
-            // Colaborador sin horas con lo elegido: en gris claro
-            ws.addConditionalFormatting({ ref: `A${ini}:W${fin}`, rules: [{ type: 'expression', formulae: [`$X${ini}=0`], style: { font: { color: { argb: 'FFBFBFBF' } } } }] });
+            const fin = Math.max(ini, f - 1);
+            // Colaborador sin horas con lo elegido (u obra no elegida): en gris claro
+            filasPersona.forEach(fp => ws.addConditionalFormatting({ ref: `A${fp}:X${fp}`, rules: [{ type: 'expression', formulae: [`$Z${fp}=0`], style: { font: { color: { argb: 'FFBFBFBF' } } } }] }));
             const tot = ws.getRow(fin + 1);
             ws.mergeCells(fin + 1, 1, fin + 1, 9);
             tot.getCell(1).value = 'TOTAL';
-            FACT.forEach(([col]) => { tot.getCell(col).value = { formula: `SUM(${ws.getCell(ini, col).address}:${ws.getCell(fin, col).address})` }; tot.getCell(col).numFmt = HORAS_FMT; });
-            tot.getCell(22).value = { formula: `SUM(V${ini}:V${fin})` }; tot.getCell(22).numFmt = '$ #,##0;-$ #,##0;"-"';
-            for (let c = 1; c <= 23; c++) { const cell = tot.getCell(c); cell.font = { bold: true, size: 9 }; cell.fill = relleno(GRIS); cell.border = borde; cell.alignment = { horizontal: c === 1 ? 'right' : 'center' }; }
+            const sumaSub = (col) => filasSubtotal.length ? filasSubtotal.map(x => `${col}${x}`).join('+') : '0';
+            FACT.forEach(([col]) => { const L = ws.getCell(1, col).address.replace(/\d+$/, ''); tot.getCell(col).value = { formula: sumaSub(L) }; tot.getCell(col).numFmt = HORAS_FMT; });
+            tot.getCell(22).value = { formula: sumaSub('V') }; tot.getCell(22).numFmt = '$ #,##0;-$ #,##0;"-"';
+            tot.getCell(24).value = { formula: sumaSub('X') }; tot.getCell(24).numFmt = HORAS_FMT;
+            for (let c = 1; c <= 24; c++) { const cell = tot.getCell(c); cell.font = { bold: true, size: 9 }; cell.fill = relleno(GRIS); cell.border = borde; cell.alignment = { horizontal: c === 1 ? 'right' : 'center' }; }
             const nota = fin + 3;
             ws.getCell(`B${nota}`).value = notaPie || 'Si falta un SALARIO, escríbelo: el valor de cada hora y el TOTAL LIQUIDADO se calculan solos.';
             ws.getCell(`B${nota}`).font = { size: 9, italic: true, color: { argb: 'FF64748B' } };
@@ -13432,7 +13467,7 @@
             wsC.getCell('A1').font = { bold: true, size: 13 };
             wsC.getCell('A2').value = { formula: '"Obra: "&Registro!$C$10&"   ·   Extras: "&Registro!$L$10' };
             wsC.getCell('A2').font = { bold: true, color: { argb: AZUL } };
-            wsC.getCell('A3').value = 'Naranja = ese día hubo horas extra (diurnas + nocturnas, también domingo o festivo). La obra y "solo aprobadas" se eligen en la hoja Registro.';
+            wsC.getCell('A3').value = `Naranja = ese día hubo horas extra (diurnas + nocturnas, también domingo o festivo). Rojo = ${EXTRA_ALTA_GH} h extra o más ese día (revísalo). La obra y "solo aprobadas" se eligen en la hoja Registro.`;
             wsC.getCell('A3').font = { size: 9, italic: true, color: { argb: 'FF64748B' } };
             const hC = wsC.getRow(5), hC4 = wsC.getRow(4);
             hC.getCell(1).value = 'Colaborador'; hC.getCell(2).value = 'CC';
@@ -13467,7 +13502,9 @@
             const finC = 5 + Math.max(listaCol.length, 1);
             if (dias.length) {
                 const ref = `${wsC.getCell(6, 3).address}:${wsC.getCell(finC, cTot - 1).address}`;
-                wsC.addConditionalFormatting({ ref, rules: [{ type: 'cellIs', operator: 'greaterThan', formulae: ['0'], style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FFF4B183' } }, font: { bold: true } } }] });
+                wsC.addConditionalFormatting({ ref, rules: [
+                    { type: 'cellIs', operator: 'greaterThanOrEqual', formulae: [String(EXTRA_ALTA_GH)], priority: 1, stopIfTrue: true, style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FFFF7C80' } }, font: { bold: true, color: { argb: 'FF9C0006' } } } },
+                    { type: 'cellIs', operator: 'greaterThan', formulae: ['0'], priority: 2, style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FFF4B183' } }, font: { bold: true } } }] });
                 const tr = wsC.getRow(finC + 1);
                 tr.getCell(1).value = 'TOTAL DEL DÍA';
                 for (let c = 3; c <= cTot; c++) { tr.getCell(c).value = { formula: `SUM(${wsC.getCell(6, c).address}:${wsC.getCell(finC, c).address})` }; tr.getCell(c).numFmt = 'General;-General;""'; }
