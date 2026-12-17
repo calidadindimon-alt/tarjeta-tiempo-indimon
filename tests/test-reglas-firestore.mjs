@@ -271,6 +271,14 @@ await caso(S, 'desactivado: NO carga la fiesta', NO, () => setDoc(doc(supOff, re
 await caso(C, 'un colaborador NO se carga la fiesta a sí mismo', NO, () => setDoc(doc(ana, reg('111', diaColombia(3))), fiesta('111', diaColombia(3), { actividad_empresa: { motivo: 'x', uid: 'u111' } })));
 await caso(S, 'sí quita el día de fiesta que él cargó', SI, () => deleteDoc(doc(sup, reg('111', DFIESTA))));
 await caso(S, 'NO borra un día normal de su obra', NO, () => deleteDoc(doc(sup, reg('111', '2026-10-15'))));
+// Reposición de las 35 h (semana con festivo): el visto bueno pasa extras diurnas a ordinarias.
+await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), reg('111', '2026-12-09')), { fecha: '2026-12-09', cedula: '111', obra: 'BODEGA', estado: 'completado', entrada: '07:00', salida: '17:30', ...CERO, horas_ordinarias: 8.5, horas_extras_diurnas: 0.5, extras_estado: 'por_aprobar' }); });
+const vbR = { estado: 'aprobada', uid: 'sup1', nombre: 'SUPER UNO', horas: 0, en: '2026-12-17T12:00:00Z' };
+await caso(S, 'NO repone metiendo más horas de las que había (el total cambia)', NO, () => updateDoc(doc(sup, reg('111', '2026-12-09')), { horas_ordinarias: 9, horas_extras_diurnas: 0.5, horas_reponen_meta: 0.5, extras_supervisor: vbR }));
+await caso(S, 'NO repone más que las extras diurnas del día', NO, () => updateDoc(doc(sup, reg('111', '2026-12-09')), { horas_ordinarias: 9.5, horas_extras_diurnas: -0.5, horas_reponen_meta: 1, extras_supervisor: vbR }));
+await caso(S, 'NO repone sin dar visto bueno de aprobada', NO, () => updateDoc(doc(sup, reg('111', '2026-12-09')), { horas_ordinarias: 9, horas_extras_diurnas: 0, horas_reponen_meta: 0.5, extras_supervisor: { ...vbR, estado: 'no_autorizada' } }));
+await caso(S, 'sí pasa 0,5 h extra a completar las 35 h con su visto bueno', SI, () => updateDoc(doc(sup, reg('111', '2026-12-09')), { horas_ordinarias: 9, horas_extras_diurnas: 0, horas_reponen_meta: 0.5, extras_supervisor: vbR }));
+await caso(S, 'NO repone en un día de otra obra', NO, () => updateDoc(doc(sup, reg('111', '2026-10-15')), { horas_ordinarias: 9, horas_extras_diurnas: 0.5, horas_reponen_meta: 0.5, extras_supervisor: vbR }));
 // Corregir el horario (dic-2026): días cerrados de SU obra, de los últimos 15 días, solo horas.
 const HACE3 = diaColombia(-3), HACE20 = diaColombia(-20);
 await env.withSecurityRulesDisabled(async (ctx) => {

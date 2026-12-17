@@ -220,6 +220,25 @@ service cloud.firestore {
         horasDiaCoherentes() && horasDentroDelTurno(n) && dominicalesCoherentes(n, fecha) &&
         extrasCambiadasVuelvenAPorAprobar() && permisoTurnoSinCambioSiRrhhDecidio();
     }
+    // REPOSICIÓN DE LAS 35 h (dic-2026, desde el 01-dic): en una semana con festivo, el supervisor, al dar su visto bueno,
+    // pasa horas extra DIURNAS de un día cerrado a ordinarias para completar las 35 h. Solo cambian ordinarias, extras
+    // diurnas, horas_reponen_meta y su visto bueno: lo que suben las ordinarias es exactamente lo que bajan las extras
+    // diurnas y lo que sube horas_reponen_meta (el total del día no cambia), máx. 9 h ordinarias. La app calcula cuánto
+    // le falta a la semana; RRHH sigue aprobando las extras que queden.
+    function reposicionMetaSupervisorValida(fecha) {
+      let n = request.resource.data;
+      let o = resource.data;
+      let delta = n.get('horas_reponen_meta', 0) - o.get('horas_reponen_meta', 0);
+      return fechaValida(fecha) && fecha >= '2026-12-01' &&
+        o.get('estado', null) == 'completado' && n.get('estado', null) == 'completado' &&
+        n.diff(o).affectedKeys().hasOnly(['horas_ordinarias', 'horas_extras_diurnas', 'horas_reponen_meta', 'extras_supervisor']) &&
+        n.get('extras_supervisor', {}).get('uid', null) == request.auth.uid && n.get('extras_supervisor', {}).get('estado', null) == 'aprobada' &&
+        n.get('horas_reponen_meta', 0) is number && n.get('horas_ordinarias', 0) is number && n.get('horas_extras_diurnas', 0) is number &&
+        delta > 0 && delta <= o.get('horas_extras_diurnas', 0) + 0.001 && n.get('horas_reponen_meta', 0) <= 9 &&
+        math.abs(n.get('horas_ordinarias', 0) - (o.get('horas_ordinarias', 0) + delta)) < 0.011 &&
+        math.abs(n.get('horas_extras_diurnas', 0) - (o.get('horas_extras_diurnas', 0) - delta)) < 0.011 &&
+        n.get('horas_extras_diurnas', 0) >= 0 && n.get('horas_ordinarias', 0) <= 9;
+    }
     // DÍA DE ACTIVIDAD DE LA EMPRESA (dic-2026, p. ej. la fiesta de fin de año): el supervisor carga ese día como
     // trabajado (remunerado) al personal de SU obra. Solo crea días que no existen, con las horas del horario del día
     // (máx. 9 h ordinarias), sin extras, sin recargos, sin horario de entrada/salida y firmado con su cuenta. Entre 15
@@ -533,6 +552,8 @@ service cloud.firestore {
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['extras_supervisor']) &&
            request.resource.data.extras_supervisor.uid == request.auth.uid &&
            request.resource.data.extras_supervisor.estado in ['aprobada', 'no_autorizada']) ||
+          // Supervisor de esa obra: con su visto bueno, pasa extras diurnas a ordinarias para completar las 35 h (semana con festivo).
+          (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) && reposicionMetaSupervisorValida(fecha)) ||
           // Supervisor de esa obra: corrige el horario de un día cerrado reciente (ver correccionSupervisorValida).
           (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) && (correccionSupervisorValida(fecha) || revisionSupervisorValida(fecha))) ||
           // "Entendido" en la decisión de RRHH sobre un permiso: solo ese campo, en cualquier día.
