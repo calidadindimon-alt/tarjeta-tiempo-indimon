@@ -7459,7 +7459,7 @@
                 });
                 const filtro = `Supervisor: ${supPerfil?.nombre || ''} · ${supCons.obra ? `obra: ${supCons.obra}` : `obras: ${(supPerfil?.obras || []).join(', ')}`} · mes ${supCons.mes}`;
                 const nota = `Salarios compartidos por Admin${fechaSalarios ? ` el ${fechaSalarios}` : ''}.${sinSalario ? ` ${sinSalario} colaborador(es) sin salario: escríbelo y el valor se calcula solo.` : ''} Factores y horas por día según el formato GH-F-016 (se pueden cambiar).`;
-                const wb = construirLibroRegistroExtrasGH(ExcelJS, filas, { filtroDescripcion: filtro, perfiles, nota, logo: logoBuf ? { buffer: logoBuf, extension: 'png' } : null });
+                const wb = construirLibroRegistroExtrasGH(ExcelJS, filas, { filtroDescripcion: filtro, perfiles, nota, elaboro: supPerfil?.nombre || '', logo: logoBuf ? { buffer: logoBuf, extension: 'png' } : null });
                 const buffer = await wb.xlsx.writeBuffer();
                 const sufijo = supCons.obra ? `_${nombreArchivoObra(supCons.obra)}` : '';
                 descargarBlobComoArchivo(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `GH-F-016_Registro_horas_extras${sufijo}_${supCons.mes}.xlsx`);
@@ -12969,7 +12969,12 @@
         // (un renglón por colaborador y día, de donde salen las fórmulas). opts: { filtroDescripcion, perfiles (Map cedula ->
         // { cargo, sueldo_base, tarifa_hora, tipo_vinculacion }), logo ({ buffer|base64, extension }), nota (texto bajo la tabla) }.
         function construirLibroRegistroExtrasGH(ExcelJS, rows, opts = {}) {
-            const { filtroDescripcion = '', perfiles = new Map(), logo = null, nota: notaPie = '' } = opts;
+            const { filtroDescripcion = '', perfiles = new Map(), logo = null, nota: notaPie = '', elaboro = '' } = opts;
+            // Ancho de columna según el texto más largo (dic-2026: nombres, cargos y obras se salían de la casilla).
+            const ancho = (textos, min, max) => Math.min(max, Math.max(min, ...textos.map(t => String(t || '').length * 1.1 + 2)));
+            // La cédula va como número (sin el triangulito verde de "número guardado como texto").
+            const ccNum = (c) => (/^\d{1,15}$/.test(String(c || '')) ? Number(c) : String(c || ''));
+            const HORAS_FMT = 'General;-General;"-"';
             const wb = new ExcelJS.Workbook();
             wb.creator = 'Tarjeta de Tiempo INDIMON';
             const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -13024,23 +13029,29 @@
             const cabD = ['Fecha', 'Día', 'Colaborador', 'CC', 'Obra', 'Autoriza', 'Entrada', 'Salida', 'Extra diurna (1,25)', 'Recargo nocturno (1,35)', 'Extra nocturna (1,75)', 'Dominical/festivo (1,9)', 'Extra diurna dom/fest (2,15)', 'Extra nocturna dom/fest (2,65)', 'Estado de las extras', 'ACTIVIDAD DESARROLLADA', 'clave', 'Total extra (h)'];
             const hD = wsD.getRow(5); hD.values = cabD;
             hD.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = relleno(AZUL); c.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' }; c.border = borde; });
-            hD.height = 32;
+            hD.height = 60;
             filas.forEach(({ r, v, est, total }, i) => {
                 const row = wsD.getRow(6 + i);
-                row.values = [r.fecha, etiquetaDia(r.fecha), r.empleado_nombre || '', String(r.cedula || ''), obraDe(r), r.autoriza || '', r.entrada || '', r.salida || '',
+                row.values = [r.fecha, etiquetaDia(r.fecha), r.empleado_nombre || '', ccNum(r.cedula), obraDe(r), r.autoriza || '', r.entrada || '', r.salida || '',
                     v.hed, v.rn, v.hen, v.dom, v.heddf, v.hendf, est, '', `${r.cedula}|${etiquetaDia(r.fecha)}`, total];
                 row.getCell(16).fill = relleno(AMARILLO);
                 if (r.es_dominical_festivo) row.getCell(2).font = { bold: true, color: { argb: 'FFC00000' } };
             });
             const ultD = Math.max(6, 5 + filas.length);
-            wsD.columns = [12, 18, 32, 14, 40, 12, 9, 9, 12, 12, 12, 12, 13, 13, 22, 40, 6, 11].map(w => ({ width: w }));
+            wsD.columns = [12, 18, ancho(filas.map(x => x.r.empleado_nombre), 24, 48), 13, ancho(filas.map(x => obraDe(x.r)), 24, 60), ancho(filas.map(x => x.r.autoriza), 10, 34),
+                9, 9, 12, 12, 12, 12, 13, 13, 24, 40, 6, 11].map(w => ({ width: w }));
+            for (let f = 6; f <= ultD; f++) { wsD.getCell(f, 4).numFmt = '0'; wsD.getCell(f, 4).alignment = { horizontal: 'center' }; for (let c = 9; c <= 14; c++) wsD.getCell(f, c).numFmt = 'General'; }
+            wsD.pageSetup.printTitlesRow = '5:5';
             wsD.getColumn(17).hidden = true;
             wsD.autoFilter = { from: { row: 5, column: 1 }, to: { row: ultD, column: 18 } };
             const rg = (col) => `Datos!$${col}$6:$${col}$${ultD}`;
 
             // ---- Hoja Registro (formato GH-F-016) ----
             const ws = wsR;
-            [5, 34, 14, 7, 7, 20, 13, 11, 30, 8, 10, 8, 10, 8, 10, 8, 10, 8, 10, 8, 10, 14, 34].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+            const anchoCargo = ancho(listaCol.map(p => (perfiles.get(p.cedula) || {}).cargo), 14, 34);
+            const anchoCentro = ancho(listaCol.map(p => [...p.obras].join(' / ')).concat(obras), 26, 60);
+            [5, ancho(listaCol.map(p => p.nombre), 30, 48), 13, 7, 7, anchoCargo, 13, 11, 30, 8, 10, 8, 10, 8, 10, 8, 10, 8, 10, 8, 10, 14, anchoCentro].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+            ws.pageSetup.printTitlesRow = '12:13';
             ['X', 'Y'].forEach(c => { ws.getColumn(c).hidden = true; });
             for (let f = 1; f <= 8; f++) ws.getRow(f).height = 12;
             ws.mergeCells('A1:C8'); ws.mergeCells('D1:T8');
@@ -13106,7 +13117,7 @@
                 const contratista = perfil.tipo_vinculacion === 'Contratista';
                 row.getCell(1).value = i + 1;
                 row.getCell(2).value = p.nombre;
-                row.getCell(3).value = p.cedula;
+                row.getCell(3).value = ccNum(p.cedula); row.getCell(3).numFmt = '0';
                 row.getCell(6).value = perfil.cargo || '';
                 if (!contratista && Number(perfil.sueldo_base) > 0) row.getCell(7).value = Number(perfil.sueldo_base);
                 row.getCell(8).value = (contratista && Number(perfil.tarifa_hora) > 0) ? Number(perfil.tarifa_hora) : { formula: `IF(N($G${f})=0,"",$G${f}/30/$S$10)` };
@@ -13121,10 +13132,10 @@
                 row.getCell(24).value = { formula: FACT.map(([c]) => ws.getCell(f, c).address).join('+') };
                 for (let c = 1; c <= 23; c++) {
                     const cell = row.getCell(c); cell.border = borde; cell.font = { size: 9 };
-                    cell.alignment = { vertical: 'middle', horizontal: [2, 9, 23].includes(c) ? 'left' : 'center', wrapText: c === 23 || c === 9 };
+                    cell.alignment = { vertical: 'middle', horizontal: [2, 6, 9, 23].includes(c) ? 'left' : 'center', wrapText: [6, 9, 23].includes(c) };
                 }
                 row.getCell(7).numFmt = '$ #,##0'; row.getCell(8).numFmt = '$ #,##0';
-                FACT.forEach(([col]) => { row.getCell(col).numFmt = '0.##;-0.##;"-"'; row.getCell(col + 1).numFmt = '$ #,##0'; row.getCell(col).fill = relleno('FFFDE9D9'); });
+                FACT.forEach(([col]) => { row.getCell(col).numFmt = HORAS_FMT; row.getCell(col + 1).numFmt = '$ #,##0'; row.getCell(col).fill = relleno('FFFDE9D9'); });
                 row.getCell(22).numFmt = '$ #,##0'; row.getCell(22).font = { size: 9, bold: true };
                 [4, 5, 6, 7].forEach(c => { if (!row.getCell(c).value) row.getCell(c).fill = relleno('FFFFFBEB'); });
             });
@@ -13134,7 +13145,7 @@
             const tot = ws.getRow(fin + 1);
             ws.mergeCells(fin + 1, 1, fin + 1, 9);
             tot.getCell(1).value = 'TOTAL';
-            FACT.forEach(([col]) => { tot.getCell(col).value = { formula: `SUM(${ws.getCell(ini, col).address}:${ws.getCell(fin, col).address})` }; tot.getCell(col).numFmt = '0.##;-0.##;"-"'; });
+            FACT.forEach(([col]) => { tot.getCell(col).value = { formula: `SUM(${ws.getCell(ini, col).address}:${ws.getCell(fin, col).address})` }; tot.getCell(col).numFmt = HORAS_FMT; });
             tot.getCell(22).value = { formula: `SUM(V${ini}:V${fin})` }; tot.getCell(22).numFmt = '$ #,##0;-$ #,##0;"-"';
             for (let c = 1; c <= 23; c++) { const cell = tot.getCell(c); cell.font = { bold: true, size: 9 }; cell.fill = relleno(GRIS); cell.border = borde; cell.alignment = { horizontal: c === 1 ? 'right' : 'center' }; }
             const nota = fin + 3;
@@ -13143,6 +13154,7 @@
             ws.getCell(`B${nota + 1}`).value = filtroDescripcion;
             ws.getCell(`B${nota + 1}`).font = { size: 9, italic: true, color: { argb: 'FF64748B' } };
             const firmas = nota + 4;
+            if (elaboro) { ws.getCell(`B${firmas - 1}`).value = elaboro; ws.getCell(`B${firmas - 1}`).font = { size: 9 }; }
             [['B', 'ELABORÓ (SUPERVISOR)'], ['I', 'REVISÓ (SSTA)'], ['R', 'APROBÓ']].forEach(([c, txt]) => {
                 const cell = ws.getCell(`${c}${firmas}`); cell.value = txt; cell.font = { bold: true, size: 9 }; cell.border = { top: { style: 'thin' } };
             });
@@ -13177,11 +13189,11 @@
             }
             listaCol.forEach((p, i) => {
                 const f = 6 + i, row = wsC.getRow(f);
-                row.getCell(1).value = p.nombre; row.getCell(2).value = p.cedula;
+                row.getCell(1).value = p.nombre; row.getCell(2).value = ccNum(p.cedula); row.getCell(2).numFmt = '0';
                 dias.forEach((d, j) => {
                     const col = 3 + j, L = wsC.getCell(4, col).address.replace(/\d+$/, '');
                     row.getCell(col).value = { formula: `SUMIFS(${rg('R')},${rg('D')},$B${f},${rg('E')},Registro!$Y$10,${rg('B')},${L}$4,${rg('O')},Registro!$Y$12)` };
-                    row.getCell(col).numFmt = '0.##;-0.##;""';
+                    row.getCell(col).numFmt = 'General;-General;""';
                 });
                 const a = wsC.getCell(f, 3).address, b = wsC.getCell(f, cTot - 1).address;
                 row.getCell(cTot).value = dias.length ? { formula: `SUM(${a}:${b})` } : 0;
@@ -13194,10 +13206,11 @@
                 wsC.addConditionalFormatting({ ref, rules: [{ type: 'cellIs', operator: 'greaterThan', formulae: ['0'], style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FFF4B183' } }, font: { bold: true } } }] });
                 const tr = wsC.getRow(finC + 1);
                 tr.getCell(1).value = 'TOTAL DEL DÍA';
-                for (let c = 3; c <= cTot; c++) { tr.getCell(c).value = { formula: `SUM(${wsC.getCell(6, c).address}:${wsC.getCell(finC, c).address})` }; tr.getCell(c).numFmt = '0.##;-0.##;""'; }
+                for (let c = 3; c <= cTot; c++) { tr.getCell(c).value = { formula: `SUM(${wsC.getCell(6, c).address}:${wsC.getCell(finC, c).address})` }; tr.getCell(c).numFmt = 'General;-General;""'; }
                 for (let c = 1; c <= cTot + 1; c++) { const cell = tr.getCell(c); cell.font = { bold: true, size: 9 }; cell.fill = relleno(GRIS); cell.border = borde; if (c > 2) cell.alignment = { horizontal: 'center' }; }
             }
-            wsC.getColumn(1).width = 32; wsC.getColumn(2).width = 13;
+            wsC.getColumn(1).width = ancho(listaCol.map(p => p.nombre), 26, 48); wsC.getColumn(2).width = 13;
+            wsC.pageSetup.printTitlesRow = '5:5';
             dias.forEach((_, i) => { wsC.getColumn(3 + i).width = 6; });
             wsC.getColumn(cTot).width = 9; wsC.getColumn(cTot + 1).width = 9;
 
