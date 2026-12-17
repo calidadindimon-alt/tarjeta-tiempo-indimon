@@ -254,6 +254,23 @@ await caso(S, 'desactivado: NO lee salarios', NO, () => getDoc(doc(supOff, 'sala
 await caso(C, 'un colaborador NO lee salarios de la copia', NO, () => getDoc(doc(ana, 'salarios_supervisores/111')));
 await caso(G, 'sin sesión NO lee salarios', NO, () => getDoc(doc(anon, 'salarios_supervisores/111')));
 await caso(A, 'Admin sí borra la copia del salario', SI, () => deleteDoc(doc(admin, 'salarios_supervisores/222')));
+// Día de actividad de la empresa (dic-2026, fiesta de fin de año): el supervisor carga el día como trabajado.
+const DFIESTA = diaColombia(2), DLEJOS = diaColombia(20);
+const fiesta = (ced, f = DFIESTA, extra = {}) => ({ fecha: f, cedula: ced, empleado_nombre: 'X', obra: 'BODEGA', cliente: 'C', autoriza: 'JLAF', estado: 'completado',
+  horas_ordinarias: 8, horas_extras_diurnas: 0, horas_extras_nocturnas: 0, horas_recargo_nocturno: 0, horas_dominicales: 0, es_dominical_festivo: false, minutos_tarde: 0,
+  actividad_empresa: { motivo: 'Fiesta de fin de año', uid: 'sup1', nombre: 'SUPER UNO', en: '2026-12-17T12:00:00Z' }, ...extra });
+await caso(S, 'sí carga el día de la fiesta (8 h) a alguien de su obra', SI, () => setDoc(doc(sup, reg('111', DFIESTA)), fiesta('111')));
+await caso(S, 'NO lo carga con horas extra', NO, () => setDoc(doc(sup, reg('222', DFIESTA)), fiesta('222', DFIESTA, { horas_extras_diurnas: 2 })));
+await caso(S, 'NO lo carga con más de 9 h', NO, () => setDoc(doc(sup, reg('222', DFIESTA)), fiesta('222', DFIESTA, { horas_ordinarias: 10 })));
+await caso(S, 'NO lo carga en una obra que no es suya', NO, () => setDoc(doc(sup, reg('222', DFIESTA)), fiesta('222', DFIESTA, { obra: 'PLANTA NORTE' })));
+await caso(S, 'NO lo carga para dentro de 20 días', NO, () => setDoc(doc(sup, reg('222', DLEJOS)), fiesta('222', DLEJOS)));
+await caso(S, 'NO se lo carga a sí mismo', NO, () => setDoc(doc(sup, reg('5050', DFIESTA)), fiesta('5050')));
+await caso(S, 'NO lo firma a nombre de otro supervisor', NO, () => setDoc(doc(sup, reg('222', DFIESTA)), fiesta('222', DFIESTA, { actividad_empresa: { motivo: 'x', uid: 'sup2' } })));
+await caso(S, 'NO pisa un día que ya existe', NO, () => setDoc(doc(sup, reg('111', DFIESTA)), fiesta('111', DFIESTA, { horas_ordinarias: 7 })));
+await caso(S, 'desactivado: NO carga la fiesta', NO, () => setDoc(doc(supOff, reg('222', DFIESTA)), fiesta('222', DFIESTA, { actividad_empresa: { motivo: 'x', uid: 'sup2' } })));
+await caso(C, 'un colaborador NO se carga la fiesta a sí mismo', NO, () => setDoc(doc(ana, reg('111', diaColombia(3))), fiesta('111', diaColombia(3), { actividad_empresa: { motivo: 'x', uid: 'u111' } })));
+await caso(S, 'sí quita el día de fiesta que él cargó', SI, () => deleteDoc(doc(sup, reg('111', DFIESTA))));
+await caso(S, 'NO borra un día normal de su obra', NO, () => deleteDoc(doc(sup, reg('111', '2026-10-15'))));
 // Corregir el horario (dic-2026): días cerrados de SU obra, de los últimos 15 días, solo horas.
 const HACE3 = diaColombia(-3), HACE20 = diaColombia(-20);
 await env.withSecurityRulesDisabled(async (ctx) => {

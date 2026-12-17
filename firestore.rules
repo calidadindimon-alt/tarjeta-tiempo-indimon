@@ -220,6 +220,23 @@ service cloud.firestore {
         horasDiaCoherentes() && horasDentroDelTurno(n) && dominicalesCoherentes(n, fecha) &&
         extrasCambiadasVuelvenAPorAprobar() && permisoTurnoSinCambioSiRrhhDecidio();
     }
+    // DÍA DE ACTIVIDAD DE LA EMPRESA (dic-2026, p. ej. la fiesta de fin de año): el supervisor carga ese día como
+    // trabajado (remunerado) al personal de SU obra. Solo crea días que no existen, con las horas del horario del día
+    // (máx. 9 h ordinarias), sin extras, sin recargos, sin horario de entrada/salida y firmado con su cuenta. Entre 15
+    // días antes y 8 días después de hoy. Sus propios días no (los carga Admin).
+    function actividadEmpresaSupervisorValida(cedula, fecha) {
+      let n = request.resource.data;
+      return fechaValida(fecha) && esSupervisorDeObra(n.get('obra', null)) && noEsSuPropioDia(cedula) &&
+        request.time > tsDeFecha(fecha) - duration.value(8, 'd') && request.time < tsDeFecha(fecha) + duration.value(16, 'd') &&
+        n.keys().hasOnly(['fecha', 'cedula', 'empleado_nombre', 'obra', 'cliente', 'autoriza', 'estado', 'horas_ordinarias',
+          'horas_extras_diurnas', 'horas_extras_nocturnas', 'horas_recargo_nocturno', 'horas_dominicales', 'es_dominical_festivo',
+          'minutos_tarde', 'actividad_empresa']) &&
+        n.get('fecha', null) == fecha && n.get('cedula', null) == cedula && n.get('estado', null) == 'completado' &&
+        n.get('horas_ordinarias', 0) is number && n.get('horas_ordinarias', 0) > 0 && n.get('horas_ordinarias', 0) <= 9 &&
+        n.get('horas_extras_diurnas', 0) == 0 && n.get('horas_extras_nocturnas', 0) == 0 && n.get('horas_recargo_nocturno', 0) == 0 &&
+        n.get('horas_dominicales', 0) == 0 && n.get('es_dominical_festivo', false) == false && n.get('minutos_tarde', 0) == 0 &&
+        n.get('actividad_empresa', {}).get('uid', null) == request.auth.uid && n.get('actividad_empresa', {}).get('motivo', null) is string;
+    }
     // Si el supervisor también marca tarjeta (la cédula de su ficha de supervisor), sus PROPIOS días no los aprueba (por
     // revisar) ni les corrige el horario: eso lo hace Admin/RRHH (dic-2026). El visto bueno de sus extras sí lo da.
     function noEsSuPropioDia(cedula) {
@@ -503,6 +520,8 @@ service cloud.firestore {
         // quitarle la suya. Pasar un permiso aprobado a nómina ya lo hace Admin al entrar al panel
         // (procesarPermisosAprobadosPendientes), así que esa rama no hace falta.
         allow create: if esAdmin() ||
+          // Supervisor: día de actividad de la empresa (fiesta de fin de año) para el personal de su obra.
+          (request.auth != null && actividadEmpresaSupervisorValida(cedula, fecha)) ||
           // Marcar entrada: el día nace como turno abierto, sin horas, con fecha de hoy y sin datos de Admin.
           (request.auth != null && escrituraColaboradorCoherente(cedula, fecha) &&
            request.resource.data.get('estado', null) == 'activo' && horasEnCero(request.resource.data) &&
@@ -533,7 +552,9 @@ service cloud.firestore {
              soloCamposDeRecalculo())
           ));
 
-        allow delete: if esAdmin(); // el único botón de borrar un registro individual vive en el panel Admin
+        allow delete: if esAdmin() || // el único botón de borrar un registro individual vive en el panel Admin
+          // …y el supervisor puede quitar un día de actividad de la empresa que él mismo cargó (si se equivocó).
+          (resource.data.get('actividad_empresa', {}).get('uid', null) == request.auth.uid && esSupervisorDeObra(resource.data.obra));
       }
     }
 
