@@ -706,6 +706,20 @@ service cloud.firestore {
       allow delete: if esAdmin();
     }
 
+    // SALARIOS PARA EL FORMATO GH-F-016 (dic-2026): copia con SOLO el salario (o la tarifa por hora del contratista) de
+    // cada colaborador, que Admin comparte con un botón en Supervisores. Cada copia lleva las obras donde esa persona
+    // marcó en los últimos dos meses, y un supervisor activo solo lee las de quienes trabajaron en SUS obras. La ficha
+    // completa (empleados/{cédula}: PIN, datos personales…) sigue siendo solo de Admin y del colaborador.
+    match /salarios_supervisores/{cedula} {
+      allow read: if esAdmin() ||
+        (supervisorActivo() &&
+         resource.data.get('obras', []).hasAny(get(/databases/$(database)/documents/supervisores/$(request.auth.uid)).data.get('obras', [])));
+      allow create, update: if esAdmin() &&
+        request.resource.data.keys().hasOnly(['sueldo_base', 'tarifa_hora', 'tipo_vinculacion', 'obras', 'actualizado']) &&
+        request.resource.data.get('obras', []) is list;
+      allow delete: if esAdmin();
+    }
+
     match /incapacidades/{id} {
       allow read: if esAdmin() || esDuenoDe(resource.data.get('trabajador_cedula', null));
       allow create, delete: if esAdmin();
