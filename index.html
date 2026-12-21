@@ -6157,6 +6157,13 @@
                     obraGpsPendienteMT = null;
                     data.entrada = tTime; data.loc_entrada = loc; data.gps_motivo_entrada = gpsMotivo;
                     data.foto_entrada = selfieUrl; data.estado = 'activo';
+                    const horaOficialHoy = getHorarioDiaObra(data.obra, data.fecha)?.entrada || getHoraEsperadaObra(data.obra);
+                    if (horaOficialHoy && !data.entrada_temprana_autorizada) {
+                        const minAntes = Math.round((timeStrToFloat(horaOficialHoy) - timeStrToFloat(tTime)) * 60);
+                        if (minAntes >= MIN_AVISO_ENTRADA_TEMPRANA && minAntes <= 180 && await preguntarEntradaTemprana(horaOficialHoy, tTime, data.autoriza)) {
+                            data.entrada_temprana_solicitada = { hora_oficial: horaOficialHoy, marcada: tTime, minutos: minAntes, autoriza: data.autoriza || '', en: new Date().toISOString() };
+                        }
+                    }
                     const evalTardanza = evaluarTardanza(data.obra, tTime, data.fecha);
                     if (evalTardanza) {
                         data.llegada_tarde = evalTardanza.tarde;
@@ -7274,6 +7281,18 @@
                     { texto: 'Cambiar a esta obra', azul: true, textoCancelar: 'Dejar la que escogí', alCancelar: () => resolve(false) });
             });
         }
+        // ENTRADA TEMPRANA (dic-2026): si marca antes de la hora oficial de la obra (o la que fijó el supervisor ese día),
+        // se le pregunta si lo citaron a esa hora. Si dice que sí, queda la solicitud (entrada_temprana_solicitada) y su
+        // supervisor la aprueba o no en Extras; sin aprobación, la jornada se sigue contando desde la hora oficial.
+        const MIN_AVISO_ENTRADA_TEMPRANA = 5;
+        function preguntarEntradaTemprana(oficial, marcada, autoriza) {
+            return new Promise((resolve) => {
+                UI.showConfirm('Llegaste antes de tu hora',
+                    `Tu obra entra a las ${hora12MT(oficial)} y estás marcando a las ${hora12MT(marcada)}\n\n¿Te citaron a esta hora?\n\nSi dices que sí, ${autoriza ? `tu supervisor (${autoriza})` : 'tu supervisor'} lo aprueba y ese tiempo se paga. Si no, tu jornada se cuenta desde las ${hora12MT(oficial)}`,
+                    () => resolve(true),
+                    { texto: 'Sí, me citaron', azul: true, textoCancelar: 'No', alCancelar: () => resolve(false) });
+            });
+        }
         let obraGpsPendienteMT = null; // aceptó la obra del GPS pero falta escoger cliente/autoriza (se completa al volver a tocar Entrar)
         // Supervisor que autoriza asignado por Admin a la obra (catalogos/listas → autoriza_obra), o ''.
         function autorizaAsignadoObra(obra) {
@@ -7836,6 +7855,53 @@
         const deCedula = (regs, cedula) => regs.filter(r => r.ref.parent.parent.id === cedula);
         const diasPorRevisar = (regs) => regs.filter(r => r.estado === 'requiere_revision_admin').length;
 
+        // Entradas tempranas que piden aprobación (el colaborador dijo "me citaron a esta hora"). No sus propios días.
+        function htmlEntradasTempranasSup(tarjeta, todos) {
+            const miCedula = String(supPerfil?.cedula || '');
+            const pend = todos.filter(r => r.entrada_temprana_solicitada && !r.entrada_temprana_decision && !r.entrada_temprana_autorizada && r.ref.parent.parent.id !== miCedula)
+                .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (a.empleado_nombre || '').localeCompare(b.empleado_nombre || ''));
+            if (!pend.length) return '';
+            return tarjeta(`<p class="font-bold text-slate-800 flex items-center gap-2"><i class="ph-bold ph-alarm text-amber-600"></i> Entradas antes de la hora · ${pend.length}</p>
+                <p class="text-[11px] text-slate-500 mt-1">Dijeron que los citaste antes de la hora oficial. Si los citaste, ese tiempo se paga y las extras nuevas te salen abajo para tu visto bueno; si no, se cuenta desde la hora oficial.</p>
+                ${pend.map(r => { const s = r.entrada_temprana_solicitada; return `<div class="flex flex-wrap items-center justify-between gap-2 py-2 border-t border-slate-100 mt-1">
+                    <div class="min-w-0"><p class="text-sm font-bold text-slate-800">${escapeHtml(r.empleado_nombre || r.ref.parent.parent.id)}</p>
+                    <p class="text-[11px] text-slate-600">${escapeHtml(diaCortoEs(r.fecha))} · marcó <b>${escapeHtml(s.marcada || r.entrada || '')}</b> · la obra entra ${escapeHtml(s.hora_oficial || '')} (${Number(s.minutos) || 0} min antes) · ${escapeHtml(r.obra || '')}${r.estado === 'activo' ? ' · <span class="text-sky-700">turno en curso</span>' : ''}</p></div>
+                    <div class="flex gap-1"><button type="button" class="btn-sup-et btn-touch bg-white border border-emerald-300 text-emerald-700 px-2.5 py-1.5 rounded-lg text-[11px] font-bold" data-ruta="${escapeHtml(r.ref.path)}" data-estado="aprobada">✔ Sí lo cité</button>
+                    <button type="button" class="btn-sup-et btn-touch bg-rose-50 border border-rose-200 text-rose-700 px-2.5 py-1.5 rounded-lg text-[11px] font-bold" data-ruta="${escapeHtml(r.ref.path)}" data-estado="rechazada">✖ No</button></div></div>`; }).join('')}`);
+        }
+        // Aprobar: marca entrada_temprana_autorizada y, si el día ya está cerrado, lo recalcula desde la hora real (el tope de
+        // la semana sale de los días de la persona en tus obras, leídos completos). Las extras que cambien quedan por aprobar.
+        async function supDecidirEntradaTemprana(ruta, estado, btn) {
+            const r = [...supRegs.values()].flat().find(x => x.ref.path === ruta);
+            if (!r) return;
+            btn.disabled = true;
+            try {
+                const decision = { estado, uid: auth.currentUser.uid, nombre: supPerfil?.nombre || '', en: new Date().toISOString() };
+                if (estado !== 'aprobada') { await updateDoc(r.ref, { entrada_temprana_decision: decision }); return; }
+                const cambios = { entrada_temprana_autorizada: true, entrada_temprana_decision: decision };
+                if (r.estado !== 'activo' && r.entrada && r.salida) {
+                    const lunes = getRangoSemana(r.fecha)[0];
+                    const semana = (await Promise.all((supPerfil.obras || []).map(o => leerSemanaObraSup(o, lunes)))).flat()
+                        .filter(x => x.ref.parent.parent.id === r.ref.parent.parent.id && x.estado === 'completado');
+                    const meta = metaSemanalOrdinaria(r.fecha, semana.filter(x => horasTrabajadasRegistro(x) > 0).map(x => x.fecha));
+                    const antes = semana.filter(x => x.fecha < r.fecha).reduce((a, x) => a + (x.horas_ordinarias || 0) + horasPermisoParaMeta(x), 0);
+                    const calc = calcularJornadaDiaria({ ...r, entrada_temprana_autorizada: true }, Math.max(0, meta - antes));
+                    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+                    Object.assign(cambios, { horas_ordinarias: r2(calc.ord), horas_extras_diurnas: r2(calc.extD), horas_extras_nocturnas: r2(calc.extN),
+                        horas_recargo_nocturno: r2(calc.recNoct), es_dominical_festivo: !!calc.dominical, horas_dominicales: r2(calc.horas_dominicales),
+                        minutos_tarde: calc.minutosTarde || 0, horas_descuento_tardanza: r2(calc.horasDescontadasTardanza) });
+                    const cambianExtras = Math.abs((r.horas_extras_diurnas || 0) - cambios.horas_extras_diurnas) >= 0.005 || Math.abs((r.horas_extras_nocturnas || 0) - cambios.horas_extras_nocturnas) >= 0.005;
+                    if (cambianExtras && cambios.horas_extras_diurnas + cambios.horas_extras_nocturnas > 0) cambios.extras_estado = 'por_aprobar';
+                }
+                await updateDoc(r.ref, cambios);
+                registrarAuditoria('Entrada temprana aprobada (supervisor)', `${r.empleado_nombre || r.ref.parent.parent.id} · ${r.fecha} · marcó ${r.entrada}`);
+                if (cambios.horas_extras_diurnas != null) UI.showAlert('Entrada temprana aprobada', `${r.empleado_nombre || ''}: ahora cuenta desde las ${r.entrada}. Quedó con ${textoHorasCorto(cambios.horas_ordinarias)} ordinarias y ${textoHorasCorto(cambios.horas_extras_diurnas + cambios.horas_extras_nocturnas)} extra${cambios.extras_estado === 'por_aprobar' ? ', que te salen en Extras para tu visto bueno' : ''}.`, 'success');
+            } catch (e) {
+                console.error('No se pudo guardar la entrada temprana:', e);
+                btn.disabled = false;
+                UI.showAlert('Error', 'No se pudo guardar. Revisa tu conexión e inténtalo otra vez.', 'error');
+            }
+        }
         function barra35(est, color) {
             const pct = est.meta ? Math.min(100, est.ord / est.meta * 100) : 0;
             return `<div class="h-1.5 rounded-full bg-slate-200 mt-1.5 overflow-hidden"><div class="h-full rounded-full ${color}" style="width:${pct.toFixed(0)}%"></div></div>`;
@@ -7904,6 +7970,7 @@
                 return;
             }
             if (supVista === 'extras') {
+                html += htmlEntradasTempranasSup(tarjeta, todos);
                 html += `<p class="text-xs text-slate-500 px-1">Confirma si estas horas extra <b>sí se trabajaron</b>. Tu visto bueno le llega a RRHH, que da la aprobación final para el pago.</p>`;
                 if (!extras.length) html += tarjeta('<p class="text-sm text-emerald-700">✔ No hay horas extra esperando aprobación en tus obras.</p>');
                 const porObra = new Map();
@@ -8306,6 +8373,7 @@
             if (e.target.closest('#btn-sup-fiesta-cancelar')) { supFiesta.abierto = false; return renderSupervisor(); }
             if (e.target.closest('#btn-sup-fiesta-guardar')) return supGuardarFiesta();
             const fq = e.target.closest('.btn-sup-fiesta-quitar'); if (fq) return supQuitarFiesta(fq.dataset.fecha);
+            const et = e.target.closest('.btn-sup-et'); if (et) return supDecidirEntradaTemprana(et.dataset.ruta, et.dataset.estado, et);
             const ed = e.target.closest('.btn-sup-editar'); if (ed) return abrirEditarRegistro(ed.dataset.cedula, ed.dataset.fecha, true);
             const cr = e.target.closest('.btn-sup-corr-rev'); if (cr) return abrirEditarRegistro(cr.dataset.cedula, cr.dataset.fecha, true, true);
             const ar = e.target.closest('.btn-sup-aprobar-rev'); if (ar) return supAprobarRevisionDeclarada(ar.dataset.ruta, ar);

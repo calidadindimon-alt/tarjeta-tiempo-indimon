@@ -279,6 +279,19 @@ await caso(S, 'NO repone más que las extras diurnas del día', NO, () => update
 await caso(S, 'NO repone sin dar visto bueno de aprobada', NO, () => updateDoc(doc(sup, reg('111', '2026-12-09')), { horas_ordinarias: 9, horas_extras_diurnas: 0, horas_reponen_meta: 0.5, extras_supervisor: { ...vbR, estado: 'no_autorizada' } }));
 await caso(S, 'sí pasa 0,5 h extra a completar las 35 h con su visto bueno', SI, () => updateDoc(doc(sup, reg('111', '2026-12-09')), { horas_ordinarias: 9, horas_extras_diurnas: 0, horas_reponen_meta: 0.5, extras_supervisor: vbR }));
 await caso(S, 'NO repone en un día de otra obra', NO, () => updateDoc(doc(sup, reg('111', '2026-10-15')), { horas_ordinarias: 9, horas_extras_diurnas: 0.5, horas_reponen_meta: 0.5, extras_supervisor: vbR }));
+// Entrada temprana (dic-2026): el colaborador la pide y el supervisor de la obra la decide.
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  await setDoc(doc(db, reg('111', '2026-12-15')), { fecha: '2026-12-15', cedula: '111', obra: 'BODEGA', estado: 'completado', entrada: '07:00', salida: '18:00', ...CERO, horas_ordinarias: 8.5, horas_extras_diurnas: 1, extras_estado: 'aprobada', entrada_temprana_solicitada: { hora_oficial: '07:30', marcada: '07:00', minutos: 30 } });
+  await setDoc(doc(db, reg('111', '2026-12-16')), { fecha: '2026-12-16', cedula: '111', obra: 'BODEGA', estado: 'completado', entrada: '07:00', salida: '18:00', ...CERO, horas_ordinarias: 8.5, horas_extras_diurnas: 1, extras_estado: 'aprobada' });
+});
+const decET = (estado, uid = 'sup1') => ({ entrada_temprana_decision: { estado, uid, nombre: 'SUPER UNO', en: '2026-12-21T12:00:00Z' } });
+await caso(C, 'el colaborador NO se aprueba su propia entrada temprana', NO, () => updateDoc(doc(ana, reg('111', '2026-12-15')), { entrada_temprana_autorizada: true, ...decET('aprobada', 'u111') }));
+await caso(S, 'NO aprueba una entrada temprana que nadie pidió', NO, () => updateDoc(doc(sup, reg('111', '2026-12-16')), { entrada_temprana_autorizada: true, ...decET('aprobada') }));
+await caso(S, 'NO aprueba subiendo las extras sin dejarlas por aprobar', NO, () => updateDoc(doc(sup, reg('111', '2026-12-15')), { entrada_temprana_autorizada: true, ...decET('aprobada'), horas_extras_diurnas: 1.5 }));
+await caso(S, 'NO cambia la hora de entrada al aprobar', NO, () => updateDoc(doc(sup, reg('111', '2026-12-15')), { entrada_temprana_autorizada: true, ...decET('aprobada'), entrada: '06:00' }));
+await caso(S, 'sí aprueba la entrada temprana y recalcula (extras por aprobar)', SI, () => updateDoc(doc(sup, reg('111', '2026-12-15')), { entrada_temprana_autorizada: true, ...decET('aprobada'), horas_extras_diurnas: 1.5, extras_estado: 'por_aprobar' }));
+await caso(S, 'NO la vuelve a decidir', NO, () => updateDoc(doc(sup, reg('111', '2026-12-15')), { ...decET('rechazada') }));
 // Corregir el horario (dic-2026): días cerrados de SU obra, de los últimos 15 días, solo horas.
 const HACE3 = diaColombia(-3), HACE20 = diaColombia(-20);
 await env.withSecurityRulesDisabled(async (ctx) => {
