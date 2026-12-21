@@ -1265,7 +1265,7 @@
                     <h3 class="font-bold text-amber-900 mb-1 flex items-center gap-2 text-sm">
                         <i class="ph-fill ph-alarm text-amber-600 text-lg"></i> Entradas antes de la hora oficial
                     </h3>
-                    <p class="text-[11px] text-amber-900 mb-3">Busca los días en que alguien marcó <b>antes de la hora oficial</b> de la obra sin <b>entrada temprana autorizada</b> ni hora fijada por el supervisor. Ese tiempo hoy <b>no se paga</b>. Tú eliges a quién autorizar; la app recalcula la semana de cada uno y te muestra el antes y el después antes de guardar.</p>
+                    <p class="text-[11px] text-amber-900 mb-3">Busca los días en que alguien marcó <b>antes de la hora oficial</b> de la obra sin <b>entrada temprana autorizada</b> ni hora fijada por el supervisor. Ese tiempo hoy <b>no se paga</b>. También salen los que <b>ya autorizaste desde la hora marcada</b> (antes de la hora de citación), para corregirlos. Tú eliges a quién autorizar; la app recalcula la semana de cada uno y te muestra el antes y el después antes de guardar.</p>
                     <div class="flex flex-wrap items-end gap-3">
                         <div class="min-w-[12rem] flex-1"><label for="corr-temprana-obra" class="text-[10px] font-bold text-amber-800 uppercase">Obra</label>
                             <select id="corr-temprana-obra" class="block w-full border border-amber-300 rounded p-2 text-sm bg-white"></select></div>
@@ -10836,13 +10836,17 @@
                 const candidatos = [];
                 snap.forEach(d => {
                     const r = d.data(), cedula = d.ref.parent.parent.id;
-                    if (r.estado !== 'completado' || !r.entrada || !r.salida || r.entrada_temprana_autorizada || r.actividad_empresa) return;
+                    if (r.estado !== 'completado' || !r.entrada || !r.salida || r.actividad_empresa) return;
+                    // Ya autorizados ANTES de la hora de citación (se pagaron desde la hora marcada): también salen, para
+                    // corregirlos. Los que ya tienen hora de citación no.
+                    const yaAutorizado = !!r.entrada_temprana_autorizada;
+                    if (yaAutorizado && (r.entrada_temprana_citada || r.entrada_temprana_solicitada?.citada)) return;
                     if (getHorarioDiaObra(obra, r.fecha)) return; // el supervisor fijó la hora ese día
                     const hIn = timeStrToFloat(r.entrada);
                     if (!(hIn < hO)) return;
                     const citGeneral = document.getElementById('corr-temprana-citacion').value;
                     const citada = citGeneral || r.entrada_temprana_solicitada?.citada || (aMinutos(siguienteMediaHora(r.entrada)) < aMinutos(oficial) ? siguienteMediaHora(r.entrada) : oficial);
-                    candidatos.push({ cedula, nombre: r.empleado_nombre || cedula, fecha: r.fecha, entrada: r.entrada, salida: r.salida, minutos: Math.round((hO - hIn) * 60), citada });
+                    candidatos.push({ cedula, nombre: r.empleado_nombre || cedula, fecha: r.fecha, entrada: r.entrada, salida: r.salida, minutos: Math.round((hO - hIn) * 60), citada, yaAutorizado });
                 });
                 const grupos = new Map();
                 candidatos.forEach(c => { const k = `${c.cedula}|${getRangoSemana(c.fecha)[0]}`; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(c); });
@@ -10867,9 +10871,9 @@
                 document.getElementById('recalc-todos-tabla').innerHTML = filas.length ? `<table class="w-full text-xs"><thead><tr class="text-[10px] uppercase text-slate-500 border-b-2 border-slate-200 text-left"><th class="p-1.5"></th><th class="p-1.5">Colaborador</th><th class="p-1.5">Día</th><th class="p-1.5">Hoy</th><th class="p-1.5">Autorizando</th></tr></thead><tbody>${filas.map((f, i) => `<tr class="border-b border-slate-100">
                     <td class="p-1.5"><input type="checkbox" class="temprana-sel w-4 h-4" data-i="${i}"></td>
                     <td class="p-1.5 font-semibold">${escapeHtml(f.nombre)}</td>
-                    <td class="p-1.5">${escapeHtml(diaCortoEs(f.fecha))}<span class="block text-[10px] text-slate-400">marcó ${escapeHtml(f.entrada)}–${escapeHtml(f.salida)} · ${f.minutos} min antes · cuenta desde <b>${escapeHtml(f.citada)}</b></span></td>
+                    <td class="p-1.5">${escapeHtml(diaCortoEs(f.fecha))}<span class="block text-[10px] text-slate-400">marcó ${escapeHtml(f.entrada)}–${escapeHtml(f.salida)} · ${f.minutos} min antes · cuenta desde <b>${escapeHtml(aMinutos(f.entrada) > aMinutos(f.citada) ? f.entrada : f.citada)}</b>${f.yaAutorizado ? ' · <span class="text-amber-700 font-bold">ya autorizado desde la hora marcada</span>' : ''}</span></td>
                     <td class="p-1.5 text-rose-700">${textoHorasDia(f.antes)}</td>
-                    <td class="p-1.5 text-emerald-700 font-bold">${textoHorasDia(f.nuevo)}${delta(f) > 0 ? ` <span class="text-emerald-800">(+${textoHorasCorto(delta(f))})</span>` : ' <span class="text-slate-400">(sin cambio)</span>'}</td></tr>`).join('')}</tbody></table>` : '';
+                    <td class="p-1.5 text-emerald-700 font-bold">${textoHorasDia(f.nuevo)}${delta(f) > 0 ? ` <span class="text-emerald-800">(+${textoHorasCorto(delta(f))})</span>` : delta(f) < 0 ? ` <span class="text-rose-700">(−${textoHorasCorto(-delta(f))})</span>` : ' <span class="text-slate-400">(sin cambio)</span>'}</td></tr>`).join('')}</tbody></table>` : '';
                 const btnAplicar = document.getElementById('btn-recalc-todos-aplicar');
                 btnAplicar.classList.toggle('hidden', filas.length === 0);
                 btnAplicar.textContent = '✔ Autorizar los marcados';
