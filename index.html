@@ -3717,6 +3717,11 @@
             return `Descanso remunerado — ${segundaPersona ? 'trabajaste' : 'trabajó'} todos los días laborales de la semana`;
         }
 
+        // Días que suman a la meta de la semana (dic-2026): los cerrados y también los "por revisar" (p. ej. marcó lejos de
+        // la obra: las horas ya están calculadas, solo falta aprobar DÓNDE). Antes solo sumaban los cerrados y el domingo o
+        // el último día de la semana "rellenaba" con ordinarias las horas del día por revisar (Manuel, domingo 13-dic).
+        const cuentaParaMetaSemana = (r) => !!r && (r.estado === 'completado' || r.estado === 'requiere_revision_admin');
+
         // Suma las horas ordinarias ya guardadas esta semana (lunes-domingo) para un empleado,
         // sin contar el día que se está calculando ahora mismo (para no duplicarlo).
         async function getOrdinariasAcumuladasSemana(cedula, fechaActual) {
@@ -3741,7 +3746,7 @@
                 let total = 0;
                 const fechas = [];
                 snap.forEach(d => {
-                    if (d.id !== fechaActual && d.data().estado === 'completado') {
+                    if (d.id !== fechaActual && cuentaParaMetaSemana(d.data())) {
                         if (horasTrabajadasRegistro(d.data()) > 0) fechas.push(d.id);
                         // Nota: horas_ordinarias ya NO se reduce por tardanza (ver calcularJornadaDiaria
                         // — la tardanza dejó de descontarse automáticamente del día), así que aquí
@@ -4293,6 +4298,7 @@
             const ord = Math.min(trabajadas, tope);
             return { ...res, ord: Number(ord.toFixed(2)), extD: 0, extN: 0, recNoct: 0, horas_dominicales: 0, excesoPasante: Number((trabajadas - ord).toFixed(2)) };
         }
+        const FECHA_INICIO_DOMINGO_TODO_EXTRA = '2026-11-01';
         function calcularJornadaDiaria(reg, topeOrdinarioDia = LEY.JORNADA_ORDINARIA_DIARIA) {
             if (!reg.entrada || !reg.salida) return { ord: 0, horasPermiso: 0, extD: 0, extN: 0, recNoct: 0, dominical: false, horas_dominicales: 0, minutosTarde: 0, horasDescontadasTardanza: 0 };
 
@@ -4500,6 +4506,12 @@
                 }
             } else if (diaSemana === 6 && !hoyEsDomFest) {
                 ordAntesDeTardanza = 0; // sábado: fuera del horario pactado, todo es extra
+            } else if (diaSemana === 0 && reg.fecha >= FECHA_INICIO_DOMINGO_TODO_EXTRA) {
+                // DOMINGO TODO EXTRA (dic-2026, decisión de INDIMON, desde el 01-nov-2026): el domingo no completa la meta
+                // de la semana. Todo lo trabajado ese día es extra dominical (con su recargo). Si a alguien le faltan horas
+                // para la meta (p. ej. las 35 h de la semana del festivo), se reponen entre semana (normalmente el viernes
+                // hasta las 17:00), no con el domingo. Antes el domingo salía como ordinario hasta completar la meta.
+                ordAntesDeTardanza = 0;
             } else {
                 const topeDia = Math.max(0, Math.min(LEY.JORNADA_ORDINARIA_DIARIA_MAXIMA, topeOrdinarioDia));
                 ordAntesDeTardanza = Math.min(topeDia, efectivas);
@@ -7762,7 +7774,7 @@
             [...supRegs.values()].flat().concat(supCons.rows).forEach(r => { if (r.ref.parent.parent.id === cedula) vistos.set(r.fecha || r.id, r); });
             let total = 0; const fechas = [];
             vistos.forEach((r, f) => {
-                if (f === fecha || f < lunes || f > domingo || r.estado !== 'completado') return;
+                if (f === fecha || f < lunes || f > domingo || !cuentaParaMetaSemana(r)) return;
                 if (horasTrabajadasRegistro(r) > 0) fechas.push(f);
                 total += (r.horas_ordinarias || 0) + horasPermisoParaMeta(r);
             });
@@ -10572,6 +10584,12 @@
             // Días cerrados sin horario (solo un permiso aprobado): no se recalculan, pero su permiso pagado suma a la meta.
             const soloPermiso = [];
             snap.forEach(d => {
+                // Día "por revisar": no se recalcula (falta que lo aprueben), pero sus horas suman a la meta de la semana.
+                if (d.data().estado === 'requiere_revision_admin') {
+                    const h = (Number(d.data().horas_ordinarias) || 0) + horasPermisoParaMeta(d.data());
+                    if (h > 0 || horasTrabajadasRegistro(d.data()) > 0) soloPermiso.push({ id: d.id, horas: h, trabajado: horasTrabajadasRegistro(d.data()) > 0 });
+                    return;
+                }
                 if (d.data().estado !== 'completado') return;
                 if (d.data().entrada && d.data().salida) dias.push({ id: d.id, ref: d.ref, data: { ...d.data(), cedula: d.data().cedula || cedula, ...(overrides[d.id] || {}) }, override: overrides[d.id] || null });
                 else if (d.data().actividad_empresa) soloPermiso.push({ id: d.id, horas: Number(d.data().horas_ordinarias) || 0 }); // día de actividad de la empresa: cuenta como trabajado
@@ -10590,7 +10608,7 @@
             // puede quedar una semana a medio recalcular por otra corrida en paralelo.
             let acumulada = 0;
             const items = [];
-            const metaSemana = dias.length ? metaSemanalOrdinaria(dias[0].id, dias.map(x => x.id)) : LEY.JORNADA_ORDINARIA_SEMANAL;
+            const metaSemana = dias.length ? metaSemanalOrdinaria(dias[0].id, [...dias.map(x => x.id), ...soloPermiso.filter(p => p.trabajado).map(p => p.id)]) : LEY.JORNADA_ORDINARIA_SEMANAL;
             for (const dia of dias) {
                 soloPermiso.filter(p => p.id < dia.id && !p.sumado).forEach(p => { acumulada += p.horas; p.sumado = true; });
                 const topeDia = metaSemana - acumulada;

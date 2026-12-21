@@ -298,6 +298,20 @@ casoSemana('20. Obra con sábado: lun-vie 8,5 h + sábado 7:00-14:00 (6 h netas)
   [['2026-10-19', '07:00', '16:30'], ['2026-10-20', '07:00', '16:30'], ['2026-10-21', '07:00', '16:30'], ['2026-10-22', '07:00', '16:30'], ['2026-10-23', '07:00', '16:30'], ['2026-10-24', '07:00', '14:00']],
   { ord: 42, ext: 6.5 });
 
+// Domingo todo extra (dic-2026, desde el 01-nov-2026): el domingo no completa la meta de la semana.
+caso('D1. Domingo 13-dic 07:01–13:59 con 1,5 h faltantes -> todo extra dominical (0 ord)', {
+  reg: { fecha: '2026-12-13', entrada: '07:01', salida: '13:59' }, tope: 1.5,
+}, { ord: 0, extD: 6.97, extN: 0, recNoct: 0, dominical: true, horas_dominicales: 6.97, minutosTarde: 0, horasDescontadasTardanza: 0 });
+caso('D2. Domingo 20-dic 07:00–21:00 -> todo extra: diurna hasta 19:00 y nocturna después', {
+  reg: { fecha: '2026-12-20', entrada: '07:00', salida: '21:00' },
+}, { ord: 0, extD: 12, extN: 2, recNoct: 0, dominical: true, horas_dominicales: 14, minutosTarde: 0, horasDescontadasTardanza: 0 });
+caso('D3. Domingo de octubre (antes del cambio) -> sigue igual: ordinarias hasta el tope', {
+  reg: { fecha: '2026-10-25', entrada: '07:00', salida: '19:00' },
+}, { ord: 8, extD: 4, extN: 0, recNoct: 0, dominical: true, horas_dominicales: 12, minutosTarde: 0, horasDescontadasTardanza: 0 });
+caso('D4. Festivo entre semana (martes 8-dic) -> no cambia: ordinarias hasta el tope', {
+  reg: { fecha: '2026-12-08', entrada: '07:00', salida: '12:00' },
+}, { ord: 5, extD: 0, extN: 0, recNoct: 0, dominical: true, horas_dominicales: 5, minutosTarde: 0, horasDescontadasTardanza: 0 });
+
 console.log('\n========== RESUMEN ==========');
 // Hora de entrada del día (nov-2026): el horario de la obra rige TODOS los días (también sábado, domingo y festivo), salvo
 // que el supervisor fije para ese día otra hora de entrada (horarios_dia): ahí se paga desde esa hora y la tardanza se mide

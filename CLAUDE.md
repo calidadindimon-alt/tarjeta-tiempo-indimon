@@ -41,6 +41,10 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
   Cuentan también los días "por revisar" que tienen horas.
 - **Permiso pagado** (los de ley y los que Admin marque como pagados) cuenta para la meta semanal.
 - **Dominical/festivo**: recargo 90 % entre jul-2026 y jun-2027 (Ley 2466); ver `recargoDominicalFestivoPorFecha`.
+- **Domingo todo extra (desde 2026-11-01)**: el domingo no completa la meta semanal; todo lo trabajado es extra
+  dominical. Si faltan horas para la meta (p. ej. 35 h), se reponen entre semana, normalmente el viernes hasta las 17:00.
+  Los días "por revisar" con horas sí suman a la meta. Días ya guardados: Admin → Correcciones → "Corregir sábados,
+  domingos, festivos…" por mes.
 - **Pasante** (convenio de práctica, no es contrato de trabajo): Admin lo marca en Colaboradores → Pasantes
   (`catalogos/listas.pasantes`). Máx. `horas_dia` (6) de lunes a viernes no festivos = 30 h/semana; sin extras ni
   recargos; lo de más es `excesoPasante` (aviso "🎓 Pasante · X h de más" en los consolidados). Hoy: Cristian Camilo
