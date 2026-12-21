@@ -362,6 +362,24 @@ caso('66. Semana Santa 2028 (dos festivos) -> sigue igual: lo de después del ho
   catalogos: CORRUGADOS, reg: { fecha: '2028-04-12', obra: 'CORR', entrada: '07:30', salida: '18:00' }, tope: 25.5,
 }, { ord: 8.5, extD: 1, extN: 0, ...tz });
 
+// Pasantes (dic-2026): convenio de práctica, máx. 6 h por día de lunes a viernes (30 h/semana), sin extras ni recargos.
+const PAS = { horarios_obra: { BOD: '07:30' }, jornadas_obra: { BOD: { entrada: '07:30', salida_lj: '17:00', salida_v: '16:30', hora_almuerzo: '12:00', almuerzo: true, sabado: null } },
+  pasantes: { '555': { nombre: 'PASANTE PRUEBA', horas_dia: 6, horas_semana: 30 } } };
+function casoPasante(nombre, reg, esperado) {
+  setCatalogosCache({ festivos: [], ...PAS });
+  setHorariosDiaCache({});
+  const r = calcularJornadaDiaria({ obra: 'BOD', almuerzo_inicio: '12:00', almuerzo_fin: '13:00', ...reg }, 42);
+  const ok = aprox(r.ord, esperado.ord) && aprox(r.extD, esperado.extD || 0) && aprox(r.extN, 0) && aprox(r.recNoct, 0) && aprox(r.horas_dominicales, 0) && aprox(r.excesoPasante ?? 0, esperado.exceso ?? 0);
+  results.push({ nombre, ok, diffs: [], obtenido: r });
+  console.log(`${ok ? '✅ PASS' : '❌ FAIL'} — ${nombre}${ok ? '' : `  (esperado ${JSON.stringify(esperado)}, obtuvo ord ${r.ord} extD ${r.extD} extN ${r.extN} recNoct ${r.recNoct} exceso ${r.excesoPasante})`}`);
+}
+casoPasante('P1. Pasante lunes 7:30–14:30 con almuerzo -> 6 h de práctica, sin exceso', { cedula: '555', fecha: '2026-12-14', entrada: '07:30', salida: '14:30' }, { ord: 6, exceso: 0 });
+casoPasante('P2. Pasante se queda hasta las 17:00 -> 6 h, las 2,5 h de más no son extra (exceso)', { cedula: '555', fecha: '2026-12-14', entrada: '07:30', salida: '17:00' }, { ord: 6, exceso: 2.5 });
+casoPasante('P3. Pasante el sábado 8:00–12:00 -> 0 h (solo lunes a viernes), 4 h de exceso', { cedula: '555', fecha: '2026-12-19', entrada: '08:00', salida: '12:00', almuerzo_inicio: null, almuerzo_fin: null }, { ord: 0, exceso: 4 });
+casoPasante('P4. Pasante de noche 18:00–22:00 -> sin recargo nocturno ni extra nocturna', { cedula: '555', fecha: '2026-12-15', entrada: '18:00', salida: '22:00', almuerzo_inicio: null, almuerzo_fin: null }, { ord: 4, exceso: 0 });
+casoPasante('P5. Pasante el festivo 25-dic -> 0 h, todo exceso', { cedula: '555', fecha: '2026-12-25', entrada: '08:00', salida: '12:00', almuerzo_inicio: null, almuerzo_fin: null }, { ord: 0, exceso: 4 });
+casoPasante('P6. Mismo día de P2 pero NO es pasante -> 8,5 ord + 1 extra como siempre', { cedula: '999', fecha: '2026-12-14', entrada: '07:30', salida: '18:00' }, { ord: 8.5, extD: 1, exceso: 0 });
+
 const fails = results.filter((r) => !r.ok);
 console.log(`${results.length - fails.length} / ${results.length} casos correctos`);
 if (fails.length > 0) {

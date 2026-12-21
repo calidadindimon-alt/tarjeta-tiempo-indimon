@@ -65,6 +65,8 @@ export function extraerCalculadora(fuente) {
     bloqueBalanceado(fuente, 'function getRangoSemana('),
     hastaPuntoYComa(fuente, 'const FECHA_INICIO_META_FESTIVO_35 ='),
     bloqueBalanceado(fuente, 'function semanaConMetaFestivo35(fechaStr) {'),
+    bloqueBalanceado(fuente, 'function datosPasante(cedula) {'),
+    bloqueBalanceado(fuente, 'function ajustarJornadaPasante(res, reg, topeOrdinarioDia, pasante) {'),
     bloqueBalanceado(fuente, 'function calcularJornadaDiaria(reg, topeOrdinarioDia = LEY.JORNADA_ORDINARIA_DIARIA) {'),
   ];
 
