@@ -62,7 +62,7 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
 - **Geocerca**: margen GPS máximo de 50 m. Marcar lejos de la obra deja el día "por revisar". El supervisor puede mover
   una geocerca máximo 1 km y con precisión de GPS menor a 100 m.
 - **Supervisores**: leen solo los registros de sus obras, no sus propios días. Pueden corregir horarios de los últimos
-  15 días y aprobar días por revisar de su obra. Solo ven los salarios que Admin comparte (`salarios_supervisores`,
+  30 días y aprobar días por revisar de su obra. Solo ven los salarios que Admin comparte (`salarios_supervisores`,
   solo de su obra) y la copia de incapacidades sin diagnóstico (`incapacidades_publicas`).
 - **Panel del supervisor**: 4 pestañas. Pendientes (todo lo que espera su decisión, con selección de varias personas),
   Consolidado (por semana y colaborador; al tocar a la persona se decide ahí mismo), Hoy y Más (salidas y día libre,
