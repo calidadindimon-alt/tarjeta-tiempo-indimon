@@ -64,5 +64,8 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
 - **Supervisores**: leen solo los registros de sus obras, no sus propios días. Pueden corregir horarios de los últimos
   15 días y aprobar días por revisar de su obra. Solo ven los salarios que Admin comparte (`salarios_supervisores`,
   solo de su obra) y la copia de incapacidades sin diagnóstico (`incapacidades_publicas`).
+- **Panel del supervisor**: 4 pestañas. Pendientes (todo lo que espera su decisión, con selección de varias personas),
+  Consolidado (por semana y colaborador; al tocar a la persona se decide ahí mismo), Hoy y Más (salidas y día libre,
+  actividad, tabla del mes y Excel, semanas con festivo, obras, dashboard).
 - **Excel del supervisor GH-F-016**: un solo libro (Registro por obra con subtotales, Calendario y Datos). Factores
   1,25 / 1,35 / 1,75 / 1,9 / 2,15 / 2,65; valor hora = salario ÷ 30 ÷ 7.
