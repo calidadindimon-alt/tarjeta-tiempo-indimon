@@ -2208,12 +2208,12 @@
             <div class="flex gap-2">
                 <button type="button" class="salida-clase btn-touch flex-1 text-left border-2 border-slate-200 rounded-xl p-2.5" data-clase="permiso"><b class="text-sm text-slate-800">Permiso</b><span class="block text-[11px] text-slate-500">Unas horas de un día</span></button>
                 <button type="button" class="salida-clase btn-touch flex-1 text-left border-2 border-slate-200 rounded-xl p-2.5" data-clase="vacaciones"><b class="text-sm text-slate-800">Vacaciones</b><span class="block text-[11px] text-slate-500">Uno o varios días</span></button>
-                <button type="button" id="salida-clase-compensado" class="salida-clase btn-touch flex-1 text-left border-2 border-slate-200 rounded-xl p-2.5" data-clase="compensado"><b class="text-sm text-slate-800">Con sábado</b><span class="block text-[11px] text-slate-500">Lo paga un sábado</span></button>
+                <button type="button" id="salida-clase-compensado" class="salida-clase btn-touch flex-1 text-left border-2 border-slate-200 rounded-xl p-2.5" data-clase="compensado"><b class="text-sm text-slate-800">Día libre</b><span class="block text-[11px] text-slate-500">Lo paga otro día trabajado</span></button>
             </div>
             <div class="grid grid-cols-2 gap-2 mt-3">
                 <div><label id="salida-label-desde" for="salida-desde" class="block text-[10px] font-bold text-slate-500 uppercase">Primer día</label><input type="date" id="salida-desde" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"></div>
                 <div id="salida-wrap-hasta"><label for="salida-hasta" class="block text-[10px] font-bold text-slate-500 uppercase">Último día</label><input type="date" id="salida-hasta" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"></div>
-                <div id="salida-wrap-sabado" class="hidden"><label for="salida-sabado" class="block text-[10px] font-bold text-slate-500 uppercase">Sábado que lo paga</label><input type="date" id="salida-sabado" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"></div>
+                <div id="salida-wrap-sabado" class="hidden"><label for="salida-sabado" class="block text-[10px] font-bold text-slate-500 uppercase">Día trabajado que lo paga</label><input type="date" id="salida-sabado" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"></div>
             </div>
             <div id="salida-wrap-permiso" class="hidden mt-2">
                 <label for="salida-tipo" class="block text-[10px] font-bold text-slate-500 uppercase">Motivo</label><select id="salida-tipo" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"></select>
@@ -3692,7 +3692,7 @@
             return !!(r && r.tipo_permiso && (Number(r.horas_permiso) || 0) > 0 && r.tipo_permiso !== 'Vacaciones' && !esAusenciaSinHoras(r.tipo_permiso));
         }
         function horasPermisoPagadoDia(r) {
-            // Vacaciones o día libre pagado con un sábado ("Voy a salir"): cuentan las horas normales de ese día.
+            // Vacaciones o día libre pagado con otro día trabajado ("Voy a salir"): cuentan las horas normales de ese día.
             if (r && r.salida_id && Number(r.horas_meta_salida) > 0) return Number(r.horas_meta_salida);
             if (!permisoDelDiaSePuedePagar(r)) return 0;
             const pagado = r.permiso_remunerado === true || (r.permiso_remunerado == null && permisoEsDeLey(r.tipo_permiso));
@@ -7998,16 +7998,16 @@
         }
         // ===================== SALIDAS ("Voy a salir", dic-2026, decisión de INDIMON) =====================
         // Colección salidas/{id}. clase: 'vacaciones' (varios días), 'permiso' (horas de un día) o 'compensado' (día libre
-        // pagado con un sábado ya trabajado). Pasos: la persona pide (pendiente) → el supervisor de la obra da el visto bueno
+        // pagado con otro día ya trabajado; el campo se llama "sabado" por historia). Pasos: la persona pide (pendiente) → el supervisor de la obra da el visto bueno
         // (visto_supervisor) → Admin aprueba (aprobada). El supervisor o Admin también la pueden cargar por la persona.
         // SOLO al aprobar Admin se escribe la nómina, en una transacción (todo o nada):
         //   - vacaciones: un registro por cada día de lunes a sábado que no sea festivo, y se descuentan del saldo (puede
-        //     quedar en negativo: vacaciones anticipadas). Un día ya compensado con un sábado no se descuenta.
-        //   - compensado: el día libre queda anotado y el sábado pasa a "por compensar" (no se paga además como extra).
+        //     quedar en negativo: vacaciones anticipadas). Un día ya compensado con otro no se descuenta.
+        //   - compensado: el día libre queda anotado y el día trabajado pasa a "por compensar" (no se paga además como extra).
         //   - permiso: igual que un permiso aprobado con las 4 firmas (sincronizarPermisoConNomina).
         // horas_meta_salida = horas normales de ese día: cuentan para la meta de la semana, no como horas trabajadas.
-        const TIPO_DIA_COMPENSADO = 'Día compensado con sábado';
-        const CLASES_SALIDA = { vacaciones: { nombre: 'Vacaciones', icono: '🏖️' }, permiso: { nombre: 'Permiso', icono: '🩺' }, compensado: { nombre: 'Día libre pagado con sábado', icono: '🔁' } };
+        const TIPO_DIA_COMPENSADO = 'Día libre compensado';
+        const CLASES_SALIDA = { vacaciones: { nombre: 'Vacaciones', icono: '🏖️' }, permiso: { nombre: 'Permiso', icono: '🩺' }, compensado: { nombre: 'Día libre', icono: '🔁' } };
         const ESTADOS_SALIDA = {
             pendiente: ['Falta el supervisor', 'text-amber-800 bg-amber-50 border-amber-200'],
             visto_supervisor: ['Falta Admin', 'text-amber-800 bg-amber-50 border-amber-200'],
@@ -8164,10 +8164,13 @@
         }
         // ¿Este sábado puede pagar un día libre? Devuelve la razón si no.
         function razonNoCompensa(r, sabado, dia) {
-            if (!sabado || new Date(`${sabado}T12:00:00`).getDay() !== 6) return 'Elige un sábado.';
+            if (!sabado) return 'Escoge el día trabajado que lo paga.';
+            if (sabado === dia) return 'El día trabajado y el día libre no pueden ser el mismo.';
+            // Domingos y festivos no: al pasar a "por compensar" se perdería su recargo dominical.
+            if (esDominicalOFestivo(sabado)) return 'Un domingo o festivo trabajado no se puede usar: tiene recargo y se paga aparte. Escoge otro día.';
             if (esDominicalOFestivo(dia) || new Date(`${dia}T12:00:00`).getDay() === 6) return 'El día libre tiene que ser de lunes a viernes y no festivo.';
-            if (!r || r.estado !== 'completado' || horasExtraDe(r) <= 0) return `No tiene horas extra cerradas el ${diaCortoEs(sabado)}: ese sábado no puede pagar el día.`;
-            if (r.compensa_fecha) return `Ese sábado ya paga el día libre del ${diaCortoEs(r.compensa_fecha)}.`;
+            if (!r || r.estado !== 'completado' || horasExtraDe(r) <= 0) return `No tiene horas extra cerradas el ${diaCortoEs(sabado)}: ese día no puede pagar el libre.`;
+            if (r.compensa_fecha) return `Ese día ya paga el día libre del ${diaCortoEs(r.compensa_fecha)}.`;
             return '';
         }
 
@@ -8192,8 +8195,8 @@
             h += '<button type="button" id="btn-sup-salida-nueva" class="btn-touch mt-3 w-full bg-white border border-slate-300 text-slate-700 font-bold py-2.5 rounded-xl text-sm">Cargar vacaciones o permiso de alguien</button>';
             return tarjeta(h) + htmlCompensarSup(tarjeta);
         }
-        // Sábados de los últimos 45 días con horas extra cerradas en la obra (los que pueden pagar un día libre).
-        const sabadosConHoras = (obra) => [...new Set((supRegs.get(obra) || []).filter(r => r.estado === 'completado' && new Date(`${r.fecha}T12:00:00`).getDay() === 6 && horasExtraDe(r) > 0 && !r.compensa_fecha).map(r => r.fecha))].sort().reverse();
+        // Días (no domingos ni festivos) de los últimos 45 con horas extra cerradas en la obra (los que pueden pagar un día libre).
+        const diasConHorasExtra = (obra) => [...new Set((supRegs.get(obra) || []).filter(r => r.estado === 'completado' && !esDominicalOFestivo(r.fecha) && r.fecha !== supComp.dia && horasExtraDe(r) > 0 && !r.compensa_fecha).map(r => r.fecha))].sort().reverse();
         function filasCompensar() {
             const horas = horasActividadEmpresa(supComp.obra, supComp.dia);
             const sab = new Map((supRegs.get(supComp.obra) || []).filter(r => r.fecha === supComp.sabado).map(r => [r.ref.parent.parent.id, r]));
@@ -8201,25 +8204,25 @@
             const usados = [...supSalidas.values()].flat().filter(s => s.clase === 'compensado' && s.estado === 'visto_supervisor' && s.sabado === supComp.sabado).map(s => s.cedula);
             return personasDelSupervisor().filter(p => p.obra === supComp.obra).map(p => {
                 const r = sab.get(p.cedula), h = r && r.estado === 'completado' ? horasExtraDe(r) : 0, cruce = cruzadas.find(s => s.cedula === p.cedula);
-                const no = cruce ? (cruce.clase === 'vacaciones' ? 'de vacaciones ese día' : 'ya cargado') : (r?.compensa_fecha || usados.includes(p.cedula)) ? 'ese sábado ya paga otro día' : h <= 0 ? 'sin horas extra ese sábado' : '';
+                const no = cruce ? (cruce.clase === 'vacaciones' ? 'de vacaciones ese día' : 'ya cargado') : (r?.compensa_fecha || usados.includes(p.cedula)) ? 'ese día ya paga otro' : h <= 0 ? 'sin horas extra ese día' : '';
                 return { ...p, h, no, faltan: Math.max(0, horas - h) };
             });
         }
         function htmlCompensarSup(tarjeta) {
-            let h = `<p class="font-bold text-slate-800 flex items-center gap-2"><i class="ph-fill ph-calendar-check text-emerald-600"></i> Día libre pagado con un sábado</p>
-                <p class="text-[11px] text-slate-500 mt-1">Por ejemplo, no vienen el 24 porque ya lo trabajaron un sábado. Las horas de ese sábado no se pagan además como extra.</p>`;
-            if (!supComp.abierto) return tarjeta(h + '<button type="button" id="btn-sup-comp-abrir" class="btn-touch mt-3 w-full bg-white border border-slate-300 text-slate-700 font-bold py-2.5 rounded-xl text-sm">Escoger el sábado</button>');
+            let h = `<p class="font-bold text-slate-800 flex items-center gap-2"><i class="ph-fill ph-calendar-check text-emerald-600"></i> Día libre</p>
+                <p class="text-[11px] text-slate-500 mt-1">Por ejemplo, no vienen el 24 porque ya trabajaron esas horas otro día. Escoge cuál: esas horas extra no se pagan además como extra.</p>`;
+            if (!supComp.abierto) return tarjeta(h + '<button type="button" id="btn-sup-comp-abrir" class="btn-touch mt-3 w-full bg-white border border-slate-300 text-slate-700 font-bold py-2.5 rounded-xl text-sm">Escoger el día</button>');
             const obras = supPerfil.obras || []; if (!obras.includes(supComp.obra)) supComp.obra = obras[0] || '';
-            const sabs = sabadosConHoras(supComp.obra); if (!sabs.includes(supComp.sabado)) supComp.sabado = sabs[0] || '';
+            const sabs = diasConHorasExtra(supComp.obra); if (!sabs.includes(supComp.sabado)) supComp.sabado = '';
             const horas = horasActividadEmpresa(supComp.obra, supComp.dia), dow = supComp.dia ? new Date(`${supComp.dia}T12:00:00`).getDay() : 0;
             const cls = 'w-full border border-slate-300 rounded-lg p-2 text-sm bg-white', lab = 'text-[10px] font-bold text-slate-500 uppercase block';
             h += `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">${obras.length > 1 ? `<div><label for="sup-comp-obra" class="${lab}">Obra</label><select id="sup-comp-obra" class="${cls}">${obras.map(o => `<option value="${escapeHtml(o)}" ${o === supComp.obra ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select></div>` : ''}
                 <div><label for="sup-comp-dia" class="${lab}">Día que no vienen</label><input type="date" id="sup-comp-dia" class="${cls}" value="${escapeHtml(supComp.dia)}"></div>
-                <div><label for="sup-comp-sabado" class="${lab}">Sábado que lo paga</label><select id="sup-comp-sabado" class="${cls}">${sabs.map(f => `<option value="${f}" ${f === supComp.sabado ? 'selected' : ''}>${escapeHtml(diaCortoEs(f))}</option>`).join('') || '<option value="">No hay sábados trabajados</option>'}</select></div></div>`;
+                <div><label for="sup-comp-sabado" class="${lab}">Día trabajado que lo paga</label><select id="sup-comp-sabado" class="${cls}"><option value="">${sabs.length ? 'Escoge el día' : 'No hay días con horas extra'}</option>${sabs.map(f => `<option value="${f}" ${f === supComp.sabado ? 'selected' : ''}>${escapeHtml(diaCortoEs(f))}</option>`).join('')}</select></div></div>`;
             const valido = horas > 0 && dow !== 6 && supComp.sabado;
             const filas = valido ? filasCompensar() : [];
             if (supComp.dia && (!horas || dow === 6)) h += '<p class="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 mt-2">El día libre tiene que ser de lunes a viernes y no festivo.</p>';
-            else if (valido) h += `<p class="text-[12px] text-slate-700 mt-2">Ese día son <b>${textoHorasCorto(horas)}</b>. Marca a quién se le paga con el sábado.</p><div class="mt-2 max-h-72 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">${filas.map(p => `<label class="flex items-center gap-2 px-3 py-2 text-sm ${p.no ? 'text-slate-400' : 'text-slate-800'}"><input type="checkbox" class="sup-comp-p w-4 h-4" value="${escapeHtml(p.cedula)}" ${p.no ? 'disabled' : supComp.marcados.has(p.cedula) ? 'checked' : ''}><span class="min-w-0 flex-1">${escapeHtml(p.nombre)}</span><span class="text-[11px] ${!p.no && p.faltan > 0.009 ? 'text-amber-700 font-bold' : ''}">${p.no || `${textoHorasCorto(p.h)}${p.faltan > 0.009 ? ` · faltan ${textoHorasCorto(p.faltan)}` : ''}`}</span></label>`).join('')}</div>
+            else if (valido) h += `<p class="text-[12px] text-slate-700 mt-2">Ese día son <b>${textoHorasCorto(horas)}</b>. Marca a quién se le paga con el ${escapeHtml(diaCortoEs(supComp.sabado))}.</p><div class="mt-2 max-h-72 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">${filas.map(p => `<label class="flex items-center gap-2 px-3 py-2 text-sm ${p.no ? 'text-slate-400' : 'text-slate-800'}"><input type="checkbox" class="sup-comp-p w-4 h-4" value="${escapeHtml(p.cedula)}" ${p.no ? 'disabled' : supComp.marcados.has(p.cedula) ? 'checked' : ''}><span class="min-w-0 flex-1">${escapeHtml(p.nombre)}</span><span class="text-[11px] ${!p.no && p.faltan > 0.009 ? 'text-amber-700 font-bold' : ''}">${p.no || `${textoHorasCorto(p.h)}${p.faltan > 0.009 ? ` · faltan ${textoHorasCorto(p.faltan)}` : ''}`}</span></label>`).join('')}</div>
                 <p class="text-[11px] text-slate-500 mt-1">Si a alguien le faltan horas y lo marcas, el día le vale completo.</p>`;
             const n = filas.filter(p => !p.no && supComp.marcados.has(p.cedula)).length;
             h += `<div class="flex gap-2 mt-3"><button type="button" id="btn-sup-comp-cancelar" class="btn-touch flex-1 bg-white border border-slate-300 text-slate-700 font-bold py-2.5 rounded-xl text-sm">Cancelar</button><button type="button" id="btn-sup-comp-guardar" class="btn-touch flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-sm disabled:opacity-50" ${!n || supComp.guardando ? 'disabled' : ''}>${supComp.guardando ? 'Enviando…' : `Enviar a Admin (${n})`}</button></div>`;
@@ -8249,7 +8252,7 @@
             const tarjetaPend = (s) => {
                 const saldo = s.clase === 'vacaciones' ? saldoDe(s.cedula) : null, queda = saldo != null ? saldo - (s.dias || 0) : null;
                 const detalle = s.clase === 'vacaciones' ? `${diasTexto(s.dias || 0)}${saldo != null ? ` · saldo <b class="${queda < 0 ? 'text-rose-700' : 'text-emerald-700'}">${diasTexto(saldo)} → ${diasTexto(queda)}</b>` : ''}`
-                    : s.clase === 'compensado' ? `Trabajó ${textoHorasCorto(Number(s.horas_sabado) || 0)} ese sábado` : `${textoHorasCorto(Number(s.horas) || 0)} · ${s.remuneracion === 'descuento' ? 'se descuenta' : s.remuneracion === 'reposicion' ? 'repone las horas' : 'pagado'}`;
+                    : s.clase === 'compensado' ? `Trabajó ${textoHorasCorto(Number(s.horas_sabado) || 0)} extra ese día` : `${textoHorasCorto(Number(s.horas) || 0)} · ${s.remuneracion === 'descuento' ? 'se descuenta' : s.remuneracion === 'reposicion' ? 'repone las horas' : 'pagado'}`;
                 return `<div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm"><p class="font-bold text-slate-800 text-sm">${escapeHtml(s.nombre)} · ${escapeHtml(tituloSalida(s))}</p>
                     <p class="text-[12px] text-slate-600 mt-0.5">${escapeHtml(rangoSalida(s))} · ${detalle}</p><p class="text-[11px] text-slate-500">${escapeHtml(s.obra || '')}${s.nota ? ` · "${escapeHtml(s.nota)}"` : ''}</p>
                     <p class="text-[11px] font-semibold ${s.estado === 'pendiente' ? 'text-amber-700' : 'text-emerald-700'} mt-1">${s.estado === 'pendiente' ? '⏳ Falta el visto bueno del supervisor' : s.supervisor ? `✔ Aprobó ${escapeHtml(s.supervisor.nombre || 'el supervisor')}` : '✔ La cargó Admin'}</p>
@@ -8303,10 +8306,10 @@
                 tx.update(refE, { dias_vacaciones_disponibles: saldo });
                 tx.set(doc(db, 'empleados_publico', s.cedula), { dias_vacaciones_disponibles: saldo }, { merge: true });
                 tx.update(refS, { estado: 'aprobada', admin: firma, dias_descontados: libres.length });
-                return `${s.nombre}: ${diasTexto(libres.length)} de vacaciones. Su saldo queda en ${diasTexto(saldo)}.${libres.length < fechas.length ? ' Los días pagados con un sábado no se descontaron.' : ''}`;
+                return `${s.nombre}: ${diasTexto(libres.length)} de vacaciones. Su saldo queda en ${diasTexto(saldo)}.${libres.length < fechas.length ? ' Los días libres ya pagados con otro día no se descontaron.' : ''}`;
             });
         }
-        // Deshace una salida aprobada: quita los días, devuelve el saldo y deja el sábado otra vez por aprobar.
+        // Deshace una salida aprobada: quita los días, devuelve el saldo y deja el día trabajado otra vez por aprobar.
         async function anularSalidaAdmin(id) {
             await runTransaction(db, async (tx) => {
                 const refS = doc(db, 'salidas', id), snap = await tx.get(refS); if (!snap.exists() || snap.data().estado !== 'aprobada') throw new ErrorSalida('Esa salida ya no está aprobada.');
@@ -8346,9 +8349,9 @@
         document.getElementById('ad-salidas-lista').addEventListener('click', (e) => {
             const si = e.target.closest('.btn-ad-salida-si'), no = e.target.closest('.btn-ad-salida-no'), an = e.target.closest('.btn-ad-salida-anular');
             const s = adminSalidas.find(x => x.id === (si || no || an)?.dataset.id); if (!s) return;
-            if (si) UI.showConfirm('Aprobar salida', `${s.nombre} · ${tituloSalida(s)}\n${rangoSalida(s)}${s.estado === 'pendiente' ? '\n\n⚠ Todavía falta el visto bueno del supervisor.' : ''}\n\n${s.clase === 'vacaciones' ? 'Se marcan los días y se descuentan de su saldo.' : s.clase === 'compensado' ? 'Las horas de ese sábado no se pagan además como extra.' : 'Queda anotado en su día.'}`, () => accionSalidaAdmin(si, aprobarSalidaAdmin, 'Salida aprobada (Admin)'), { texto: 'Aprobar' });
+            if (si) UI.showConfirm('Aprobar salida', `${s.nombre} · ${tituloSalida(s)}\n${rangoSalida(s)}${s.estado === 'pendiente' ? '\n\n⚠ Todavía falta el visto bueno del supervisor.' : ''}\n\n${s.clase === 'vacaciones' ? 'Se marcan los días y se descuentan de su saldo.' : s.clase === 'compensado' ? 'Las horas extra de ese día no se pagan además como extra.' : 'Queda anotado en su día.'}`, () => accionSalidaAdmin(si, aprobarSalidaAdmin, 'Salida aprobada (Admin)'), { texto: 'Aprobar' });
             if (no) UI.showConfirm('No aprobar la salida', `${s.nombre} · ${rangoSalida(s)}. No se marca ni se descuenta nada.`, () => accionSalidaAdmin(no, async (id) => { await updateDoc(doc(db, 'salidas', id), { estado: 'rechazada', admin: firmaAdminSalida() }); }, 'Salida no aprobada (Admin)'), { texto: 'No aprobar' });
-            if (an) UI.showConfirm('Quitar la salida aprobada', `${s.nombre} · ${tituloSalida(s)} · ${rangoSalida(s)}.\n\nSe quitan esos días${s.clase === 'vacaciones' ? ' y se le devuelven a su saldo' : s.clase === 'compensado' ? ' y el sábado vuelve a "por aprobar"' : ''}.`, () => accionSalidaAdmin(an, anularSalidaAdmin, 'Salida anulada (Admin)'), { texto: 'Anular' });
+            if (an) UI.showConfirm('Quitar la salida aprobada', `${s.nombre} · ${tituloSalida(s)} · ${rangoSalida(s)}.\n\nSe quitan esos días${s.clase === 'vacaciones' ? ' y se le devuelven a su saldo' : s.clase === 'compensado' ? ' y el día trabajado vuelve a "por aprobar"' : ''}.`, () => accionSalidaAdmin(an, anularSalidaAdmin, 'Salida anulada (Admin)'), { texto: 'Anular' });
         });
         document.getElementById('btn-ad-salida-nueva').addEventListener('click', () => abrirFormSalida('admin', colaboradoresAdminCache.filter(c => c.activo !== false).map(c => ({ cedula: c.cedula, nombre: c.nombre || c.cedula })).sort((a, b) => a.nombre.localeCompare(b.nombre))));
         document.getElementById('btn-voy-a-salir').addEventListener('click', () => abrirFormSalida('colaborador', [{ cedula: currentUserId, nombre: currentUserProfile?.nombre || '' }]));
@@ -13555,7 +13558,7 @@
         // modoSupervisor (dic-2026): el supervisor corrige solo entrada/salida/almuerzo de un día cerrado de su obra
         // (últimos DIAS_CORRECCION_SUPERVISOR días). No cambia obra, cliente, quién autoriza ni el estado del día.
         async function abrirEditarRegistro(cedula, fecha, modoSupervisor = false, modoRevision = false) {
-            if (registrosAdminConocidos().find(r => r.cedula === cedula && r.fecha === fecha)?.salida_id) return UI.showAlert('Día de una salida aprobada', 'Para quitarlo o cambiarlo ve a Admin → Salidas y toca "Anular": así también se devuelve el saldo de vacaciones o el sábado.', 'info');
+            if (registrosAdminConocidos().find(r => r.cedula === cedula && r.fecha === fecha)?.salida_id) return UI.showAlert('Día de una salida aprobada', 'Para quitarlo o cambiarlo ve a Admin → Salidas y toca "Anular": así también se devuelve el saldo de vacaciones o el día trabajado.', 'info');
             try {
                 const snap = await getDoc(doc(db, 'empleados', cedula, 'registros', fecha));
                 if (!snap.exists()) return UI.showAlert("No encontrado", "Este registro ya no existe (puede que lo hayan borrado).", "error");
@@ -13768,7 +13771,7 @@
         });
 
         function borrarRegistro(cedula, fecha) {
-            if (registrosAdminConocidos().find(r => r.cedula === cedula && r.fecha === fecha)?.salida_id) return UI.showAlert('Día de una salida aprobada', 'Para quitarlo o cambiarlo ve a Admin → Salidas y toca "Anular": así también se devuelve el saldo de vacaciones o el sábado.', 'info');
+            if (registrosAdminConocidos().find(r => r.cedula === cedula && r.fecha === fecha)?.salida_id) return UI.showAlert('Día de una salida aprobada', 'Para quitarlo o cambiarlo ve a Admin → Salidas y toca "Anular": así también se devuelve el saldo de vacaciones o el día trabajado.', 'info');
             UI.showConfirm("Eliminar Registro", `¿Estás seguro que deseas eliminar permanentemente el registro del ${fecha}? Esta acción no se puede deshacer.`, async () => {
                 try {
                     await deleteDoc(doc(db, 'empleados', cedula, 'registros', fecha));
