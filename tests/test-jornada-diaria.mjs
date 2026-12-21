@@ -380,6 +380,24 @@ casoPasante('P4. Pasante de noche 18:00–22:00 -> sin recargo nocturno ni extra
 casoPasante('P5. Pasante el festivo 25-dic -> 0 h, todo exceso', { cedula: '555', fecha: '2026-12-25', entrada: '08:00', salida: '12:00', almuerzo_inicio: null, almuerzo_fin: null }, { ord: 0, exceso: 4 });
 casoPasante('P6. Mismo día de P2 pero NO es pasante -> 8,5 ord + 1 extra como siempre', { cedula: '999', fecha: '2026-12-14', entrada: '07:30', salida: '18:00' }, { ord: 8.5, extD: 1, exceso: 0 });
 
+// Hora de citación y hora de terminación (dic-2026). BODEGA entra 07:30, sale 17:00 L–J.
+function casoCitacion(nombre, reg, esperado) {
+  setCatalogosCache({ festivos: [], horarios_obra: { BOD: '07:30' }, jornadas_obra: PAS.jornadas_obra });
+  setHorariosDiaCache({});
+  const r = calcularJornadaDiaria({ obra: 'BOD', cedula: '999', fecha: '2026-12-15', almuerzo_inicio: '12:00', almuerzo_fin: '13:00', ...reg }, 42);
+  const ok = aprox(r.ord, esperado.ord) && aprox(r.extD, esperado.extD) && aprox(r.extN, esperado.extN || 0);
+  results.push({ nombre, ok, diffs: [], obtenido: r });
+  console.log(`${ok ? '✅ PASS' : '❌ FAIL'} — ${nombre}${ok ? '' : `  (esperado ${JSON.stringify(esperado)}, obtuvo ord ${r.ord} extD ${r.extD} extN ${r.extN})`}`);
+}
+casoCitacion('C1. Marcó 6:47–18:06 sin autorizar -> desde 7:30: 8,5 ord + 1,1 extra', { entrada: '06:47', salida: '18:06' }, { ord: 8.5, extD: 1.1 });
+casoCitacion('C2. Autorizada desde la hora marcada (sin citación) -> 8,5 + 1,82', { entrada: '06:47', salida: '18:06', entrada_temprana_autorizada: true }, { ord: 8.5, extD: 1.82 });
+casoCitacion('C3. Autorizada y citado a las 7:00 -> cuenta desde 7:00: 8,5 + 1,6', { entrada: '06:47', salida: '18:06', entrada_temprana_autorizada: true, entrada_temprana_citada: '07:00' }, { ord: 8.5, extD: 1.6 });
+casoCitacion('C4. Citación de la solicitud del colaborador (7:00) -> igual que C3', { entrada: '06:47', salida: '18:06', entrada_temprana_autorizada: true, entrada_temprana_solicitada: { citada: '07:00' } }, { ord: 8.5, extD: 1.6 });
+casoCitacion('C5. Citación SIN autorización -> no cambia nada (desde 7:30)', { entrada: '06:47', salida: '18:06', entrada_temprana_citada: '07:00' }, { ord: 8.5, extD: 1.1 });
+casoCitacion('C6. Marcó 18:44 y dijo que terminó a las 18:30 -> extras hasta 18:30: 8,5 + 1,5', { entrada: '07:30', salida: '18:44', salida_trabajo_hasta: '18:30' }, { ord: 8.5, extD: 1.5 });
+casoCitacion('C7. Hora de terminación después de la salida marcada -> se ignora (hasta 18:00)', { entrada: '07:30', salida: '18:00', salida_trabajo_hasta: '19:00' }, { ord: 8.5, extD: 1 });
+casoCitacion('C8. Citado 7:00 y terminó 18:30 (marcó 6:47–18:44) -> 8,5 + 2', { entrada: '06:47', salida: '18:44', entrada_temprana_autorizada: true, entrada_temprana_citada: '07:00', salida_trabajo_hasta: '18:30' }, { ord: 8.5, extD: 2 });
+
 const fails = results.filter((r) => !r.ok);
 console.log(`${results.length - fails.length} / ${results.length} casos correctos`);
 if (fails.length > 0) {

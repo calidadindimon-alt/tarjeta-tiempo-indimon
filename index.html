@@ -1273,6 +1273,8 @@
                             <input type="date" id="corr-temprana-desde" class="block border border-amber-300 rounded p-2 text-sm bg-white"></div>
                         <div><label for="corr-temprana-hasta" class="text-[10px] font-bold text-amber-800 uppercase">Hasta</label>
                             <input type="date" id="corr-temprana-hasta" class="block border border-amber-300 rounded p-2 text-sm bg-white"></div>
+                        <div><label for="corr-temprana-citacion" class="text-[10px] font-bold text-amber-800 uppercase">Los citaron a las <span class="normal-case font-normal">(opcional)</span></label>
+                            <input type="time" id="corr-temprana-citacion" class="block border border-amber-300 rounded p-2 text-sm bg-white" title="Vacío: la siguiente media hora de lo que marcó cada uno (6:47 → 7:00)"></div>
                         <button id="btn-corr-temprana" type="button" class="btn-touch bg-amber-500 hover:bg-amber-600 text-white font-bold py-2 px-6 rounded-xl shadow-sm text-sm transition-all">Buscar</button>
                     </div>
                 </div>
@@ -4297,6 +4299,16 @@
             let hIn = timeStrToFloat(reg.entrada);
             let hOut = timeStrToFloat(reg.salida);
             if (hOut < hIn) hOut += 24;
+            // HORA DE CITACIÓN (dic-2026): con la entrada temprana autorizada se cuenta desde la hora a la que lo citaron
+            // (p. ej. marcó 6:47 y lo citaron a las 7:00 → desde las 7:00), nunca antes de lo que marcó.
+            const citada = reg.entrada_temprana_autorizada ? (reg.entrada_temprana_citada || reg.entrada_temprana_solicitada?.citada || null) : null;
+            if (citada && /^\d{1,2}:\d{2}$/.test(citada)) { let hC = timeStrToFloat(citada); if (hC + 12 < hIn) hC += 24; if (hC > hIn && hC < hOut) hIn = hC; }
+            // HORA DE TERMINACIÓN (dic-2026): si al marcar la salida dijo que terminó antes (p. ej. marcó 18:44 y terminó
+            // a las 18:30), se cuenta hasta esa hora. Nunca después de la salida marcada.
+            if (reg.salida_trabajo_hasta && /^\d{1,2}:\d{2}$/.test(reg.salida_trabajo_hasta)) {
+                let hH = timeStrToFloat(reg.salida_trabajo_hasta); if (hH < hIn) hH += 24;
+                if (hH > hIn && hH < hOut) hOut = hH;
+            }
 
             // Si la obra tiene una hora de entrada oficial configurada y el colaborador marcó ANTES de
             // esa hora, el cálculo de horas empieza en la hora oficial (no se paga tiempo no autorizado
@@ -6194,8 +6206,15 @@
                     const horaOficialHoy = getHorarioDiaObra(data.obra, data.fecha)?.entrada || getHoraEsperadaObra(data.obra);
                     if (horaOficialHoy && !data.entrada_temprana_autorizada) {
                         const minAntes = Math.round((timeStrToFloat(horaOficialHoy) - timeStrToFloat(tTime)) * 60);
-                        if (minAntes >= MIN_AVISO_ENTRADA_TEMPRANA && minAntes <= 180 && await preguntarEntradaTemprana(horaOficialHoy, tTime, data.autoriza)) {
-                            data.entrada_temprana_solicitada = { hora_oficial: horaOficialHoy, marcada: tTime, minutos: minAntes, autoriza: data.autoriza || '', en: new Date().toISOString() };
+                        if (minAntes >= MIN_AVISO_ENTRADA_TEMPRANA && minAntes < 24 * 60 && await preguntarEntradaTemprana(horaOficialHoy, tTime, data.autoriza)) {
+                            // ¿A qué hora lo citaron? Se propone la siguiente media hora (6:47 → 7:00), sin pasar de la oficial.
+                            let citada = tTime;
+                            const propuesta = aMinutos(siguienteMediaHora(tTime)) < aMinutos(horaOficialHoy) ? siguienteMediaHora(tTime) : horaOficialHoy;
+                            if (propuesta !== tTime) {
+                                await new Promise(r => setTimeout(r, 260));
+                                citada = await preguntarHoraRedonda('¿A qué hora te citaron?', `Marcaste a las ${hora12MT(tTime)}: tu jornada se cuenta desde la hora a la que te citaron.`, propuesta, tTime);
+                            }
+                            data.entrada_temprana_solicitada = { hora_oficial: horaOficialHoy, marcada: tTime, citada, minutos: minAntes, autoriza: data.autoriza || '', en: new Date().toISOString() };
                         }
                     }
                     const evalTardanza = evaluarTardanza(data.obra, tTime, data.fecha);
@@ -6250,6 +6269,17 @@
                     }
                     data.salida = horaSalida; data.loc_salida = loc; data.gps_motivo_salida = gpsMotivo;
                     data.foto_salida = selfieUrl;
+                    // ¿A qué hora terminó? (dic-2026) Si marca después de su salida a una hora que no es en punto ni y media
+                    // (p. ej. 18:44), se le pregunta si terminó a la media hora anterior (18:30) o a la hora que marcó.
+                    if (!salidaSinRegreso && !datosPasante(currentUserId)) {
+                        const pactadaSal = salidaPactadaDe(data.obra, data.fecha || tStr);
+                        const minDespues = pactadaSal ? aMinutos(horaSalida) - aMinutos(pactadaSal) : 0;
+                        if (pactadaSal && minDespues > TOLERANCIA_SALIDA_MIN && aMinutos(horaSalida) % 30 !== 0) {
+                            const prop = aMinutos(mediaHoraAnterior(horaSalida)) > aMinutos(pactadaSal) ? mediaHoraAnterior(horaSalida) : pactadaSal;
+                            const hasta = await preguntarHoraRedonda('¿A qué hora terminaste?', `Tu salida era a las ${hora12MT(pactadaSal)} y marcaste a las ${hora12MT(horaSalida)}: las horas extra se cuentan hasta la hora en que terminaste de trabajar.`, prop, horaSalida);
+                            if (hasta !== horaSalida) data.salida_trabajo_hasta = hasta; else delete data.salida_trabajo_hasta;
+                        }
+                    }
 
                     // BUG CORREGIDO: calcularJornadaDiaria() compara solo las horas del reloj (HH:MM) de
                     // entrada y salida, y solo suma 24h si la salida "parece" menor que la entrada — es
@@ -7363,7 +7393,18 @@
         // ENTRADA TEMPRANA (dic-2026): si marca antes de la hora oficial de la obra (o la que fijó el supervisor ese día),
         // se le pregunta si lo citaron a esa hora. Si dice que sí, queda la solicitud (entrada_temprana_solicitada) y su
         // supervisor la aprueba o no en Extras; sin aprobación, la jornada se sigue contando desde la hora oficial.
-        const MIN_AVISO_ENTRADA_TEMPRANA = 5;
+        const MIN_AVISO_ENTRADA_TEMPRANA = 15; // 7:21 en una obra de 7:30 no pregunta: entra a las 7:30
+        const aHHMM = (min) => { const m = ((Math.round(min) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+        const aMinutos = (hhmm) => { const [h, m] = String(hhmm || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
+        const siguienteMediaHora = (hhmm) => aHHMM(Math.ceil(aMinutos(hhmm) / 30) * 30);
+        const mediaHoraAnterior = (hhmm) => aHHMM(Math.floor(aMinutos(hhmm) / 30) * 30);
+        // Dos opciones: la hora "redonda" propuesta o la que marcó. Resuelve con la elegida.
+        function preguntarHoraRedonda(titulo, texto, propuesta, marcada) {
+            return new Promise((resolve) => {
+                UI.showConfirm(titulo, texto, () => resolve(propuesta),
+                    { texto: hora12MT(propuesta), azul: true, textoCancelar: `${hora12MT(marcada)} (la que marqué)`, alCancelar: () => resolve(marcada) });
+            });
+        }
         function preguntarEntradaTemprana(oficial, marcada, autoriza) {
             return new Promise((resolve) => {
                 UI.showConfirm('Llegaste antes de tu hora',
@@ -7944,7 +7985,7 @@
                 <p class="text-[11px] text-slate-500 mt-1">Dijeron que los citaste antes de la hora oficial. Si los citaste, ese tiempo se paga y las extras nuevas te salen abajo para tu visto bueno; si no, se cuenta desde la hora oficial.</p>
                 ${pend.map(r => { const s = r.entrada_temprana_solicitada; return `<div class="flex flex-wrap items-center justify-between gap-2 py-2 border-t border-slate-100 mt-1">
                     <div class="min-w-0"><p class="text-sm font-bold text-slate-800">${escapeHtml(r.empleado_nombre || r.ref.parent.parent.id)}</p>
-                    <p class="text-[11px] text-slate-600">${escapeHtml(diaCortoEs(r.fecha))} · marcó <b>${escapeHtml(s.marcada || r.entrada || '')}</b> · la obra entra ${escapeHtml(s.hora_oficial || '')} (${Number(s.minutos) || 0} min antes) · ${escapeHtml(r.obra || '')}${r.estado === 'activo' ? ' · <span class="text-sky-700">turno en curso</span>' : ''}</p></div>
+                    <p class="text-[11px] text-slate-600">${escapeHtml(diaCortoEs(r.fecha))} · marcó <b>${escapeHtml(s.marcada || r.entrada || '')}</b>${s.citada && s.citada !== s.marcada ? ` · dice que lo citaron a las <b>${escapeHtml(s.citada)}</b>` : ''} · la obra entra ${escapeHtml(s.hora_oficial || '')} (${Number(s.minutos) || 0} min antes) · ${escapeHtml(r.obra || '')}${r.estado === 'activo' ? ' · <span class="text-sky-700">turno en curso</span>' : ''}</p></div>
                     <div class="flex gap-1"><button type="button" class="btn-sup-et btn-touch bg-white border border-emerald-300 text-emerald-700 px-2.5 py-1.5 rounded-lg text-[11px] font-bold" data-ruta="${escapeHtml(r.ref.path)}" data-estado="aprobada">✔ Sí lo cité</button>
                     <button type="button" class="btn-sup-et btn-touch bg-rose-50 border border-rose-200 text-rose-700 px-2.5 py-1.5 rounded-lg text-[11px] font-bold" data-ruta="${escapeHtml(r.ref.path)}" data-estado="rechazada">✖ No</button></div></div>`; }).join('')}`);
         }
@@ -10798,14 +10839,16 @@
                     if (r.estado !== 'completado' || !r.entrada || !r.salida || r.entrada_temprana_autorizada || r.actividad_empresa) return;
                     if (getHorarioDiaObra(obra, r.fecha)) return; // el supervisor fijó la hora ese día
                     const hIn = timeStrToFloat(r.entrada);
-                    if (!(hIn < hO) || hO - hIn > 3) return; // más de 3 h antes suele ser otro turno
-                    candidatos.push({ cedula, nombre: r.empleado_nombre || cedula, fecha: r.fecha, entrada: r.entrada, salida: r.salida, minutos: Math.round((hO - hIn) * 60) });
+                    if (!(hIn < hO)) return;
+                    const citGeneral = document.getElementById('corr-temprana-citacion').value;
+                    const citada = citGeneral || r.entrada_temprana_solicitada?.citada || (aMinutos(siguienteMediaHora(r.entrada)) < aMinutos(oficial) ? siguienteMediaHora(r.entrada) : oficial);
+                    candidatos.push({ cedula, nombre: r.empleado_nombre || cedula, fecha: r.fecha, entrada: r.entrada, salida: r.salida, minutos: Math.round((hO - hIn) * 60), citada });
                 });
                 const grupos = new Map();
                 candidatos.forEach(c => { const k = `${c.cedula}|${getRangoSemana(c.fecha)[0]}`; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(c); });
                 const filas = [];
                 await Promise.all([...grupos.values()].map(async cs => {
-                    const overrides = Object.fromEntries(cs.map(c => [c.fecha, { entrada_temprana_autorizada: true }]));
+                    const overrides = Object.fromEntries(cs.map(c => [c.fecha, { entrada_temprana_autorizada: true, entrada_temprana_citada: c.citada }]));
                     const { items } = await calcularRecalculoSemana(cs[0].cedula, cs[0].fecha, overrides);
                     cs.forEach(c => { const it = items.find(x => x.id === c.fecha); if (it) filas.push({ ...c, antes: it.antes, nuevo: it.nuevo }); });
                 }));
@@ -10824,7 +10867,7 @@
                 document.getElementById('recalc-todos-tabla').innerHTML = filas.length ? `<table class="w-full text-xs"><thead><tr class="text-[10px] uppercase text-slate-500 border-b-2 border-slate-200 text-left"><th class="p-1.5"></th><th class="p-1.5">Colaborador</th><th class="p-1.5">Día</th><th class="p-1.5">Hoy</th><th class="p-1.5">Autorizando</th></tr></thead><tbody>${filas.map((f, i) => `<tr class="border-b border-slate-100">
                     <td class="p-1.5"><input type="checkbox" class="temprana-sel w-4 h-4" data-i="${i}"></td>
                     <td class="p-1.5 font-semibold">${escapeHtml(f.nombre)}</td>
-                    <td class="p-1.5">${escapeHtml(diaCortoEs(f.fecha))}<span class="block text-[10px] text-slate-400">marcó ${escapeHtml(f.entrada)}–${escapeHtml(f.salida)} · ${f.minutos} min antes</span></td>
+                    <td class="p-1.5">${escapeHtml(diaCortoEs(f.fecha))}<span class="block text-[10px] text-slate-400">marcó ${escapeHtml(f.entrada)}–${escapeHtml(f.salida)} · ${f.minutos} min antes · cuenta desde <b>${escapeHtml(f.citada)}</b></span></td>
                     <td class="p-1.5 text-rose-700">${textoHorasDia(f.antes)}</td>
                     <td class="p-1.5 text-emerald-700 font-bold">${textoHorasDia(f.nuevo)}${delta(f) > 0 ? ` <span class="text-emerald-800">(+${textoHorasCorto(delta(f))})</span>` : ' <span class="text-slate-400">(sin cambio)</span>'}</td></tr>`).join('')}</tbody></table>` : '';
                 const btnAplicar = document.getElementById('btn-recalc-todos-aplicar');
@@ -10848,7 +10891,7 @@
             elegidas.forEach(f => { const k = `${f.cedula}|${getRangoSemana(f.fecha)[0]}`; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(f); });
             let dias = 0;
             for (const fs of grupos.values()) {
-                const overrides = Object.fromEntries(fs.map(f => [f.fecha, { entrada_temprana_autorizada: true }]));
+                const overrides = Object.fromEntries(fs.map(f => [f.fecha, { entrada_temprana_autorizada: true, entrada_temprana_citada: f.citada }]));
                 const { items } = await calcularRecalculoSemana(fs[0].cedula, fs[0].fecha, overrides);
                 const cambian = items.filter(it => it.cambia || it.extrasVuelvenAPorAprobar);
                 if (!cambian.length) continue;

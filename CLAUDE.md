@@ -24,10 +24,16 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
 - **Hora del día del supervisor** (`horarios_dia`): cambia la entrada esperada ese día, y la salida se corre lo mismo.
 - **Entrada temprana**: lo marcado antes de la hora oficial NO se paga, salvo que Admin marque "Entrada temprana
   autorizada" en el registro o el supervisor haya fijado esa hora para el día.
-  Si marca 5 min o más antes, la app le pregunta "¿Te citaron a esta hora?" (`entrada_temprana_solicitada`). El
+  Si marca 15 min o más antes (a cualquier hora), la app le pregunta "¿Te citaron a esta hora?" y "¿A qué hora?"
+  (propone la siguiente media hora: 6:47 → 7:00; queda en `entrada_temprana_solicitada.citada`). Con la entrada
+  autorizada se cuenta desde la hora de citación, nunca antes de lo marcado (`entrada_temprana_citada` en el lote de
+  Admin). Marcar 7:21 en una obra de 7:30 no pregunta: entra a las 7:30. El
   supervisor lo aprueba en Extras (`entrada_temprana_decision`) y el día se recalcula; las extras nuevas quedan
   por aprobar. Admin también puede autorizar en lote en Correcciones → "Entradas antes de la hora oficial".
 - **Tardanza**: 15 min de tolerancia.
+- **Hora de terminación**: si marca la salida más de 15 min después de su salida a una hora que no es en punto ni y
+  media (p. ej. 18:44), se le pregunta "¿A qué hora terminaste?" (18:30 o la marcada) y las horas se cuentan hasta
+  esa hora (`salida_trabajo_hasta`); la salida marcada no se borra.
 - **Almuerzo**: se descuenta 1 h (a las 12:00 por defecto). Si no almorzó, se marca "sin almuerzo" con quién lo autorizó.
 - **Extras**: quedan "por aprobar" (desde 2026-10-21). El supervisor da visto bueno y RRHH aprueba el pago.
 - **Semana con un festivo (meta 35 h, desde 2026-12-01)**: lo de después del horario sale como extra. Al dar visto
