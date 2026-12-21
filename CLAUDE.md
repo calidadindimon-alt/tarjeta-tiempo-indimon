@@ -50,7 +50,8 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
   recargos; lo de más es `excesoPasante` (aviso "🎓 Pasante · X h de más" en los consolidados). Hoy: Cristian Camilo
   Roldán Suárez. El aprendiz SENA en etapa práctica y mayor de edad (Luis Enrique García) se calcula como planta.
 - **Día de actividad de la empresa** (p. ej. fiesta de fin de año): el supervisor lo carga a su personal como día
-  trabajado (horas normales de ese día, sin extras); `actividad_empresa` en el registro.
+  trabajado (horas normales de ese día, sin extras); `actividad_empresa` en el registro. La nota que se ve
+  (`actividad_empresa.motivo`) la escribe el supervisor al cargarlo y Admin la cambia tocándola en el Consolidado.
 - **Geocerca**: margen GPS máximo de 50 m. Marcar lejos de la obra deja el día "por revisar". El supervisor puede mover
   una geocerca máximo 1 km y con precisión de GPS menor a 100 m.
 - **Supervisores**: leen solo los registros de sus obras, no sus propios días. Pueden corregir horarios de los últimos

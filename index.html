@@ -4995,7 +4995,7 @@
                     <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                         <div>
                             <div class="text-xs font-bold text-slate-700">${fechaCortaMT(fecha)} ${d && d.es_dominical_festivo ? '<span class="text-[9px] bg-rose-50 text-rose-600 px-1 py-0.5 rounded ml-1">DOM/FEST</span>' : ''}</div>
-                            <div class="text-[11px] text-slate-500 mt-0.5">${d ? `${hora12MT(d.entrada) || '--:--'} – ${d.salida ? hora12MT(d.salida) : (enTurno ? 'en turno' : '--:--')}${d.obra ? ' · ' + escapeHtml(d.obra) : ''}` : 'Sin registro de tiempo'}</div>
+                            <div class="text-[11px] text-slate-500 mt-0.5">${d?.actividad_empresa ? `🎉 ${escapeHtml(notaActividadEmpresa(d))} · cuenta como día trabajado` : d ? `${hora12MT(d.entrada) || '--:--'} – ${d.salida ? hora12MT(d.salida) : (enTurno ? 'en turno' : '--:--')}${d.obra ? ' · ' + escapeHtml(d.obra) : ''}` : 'Sin registro de tiempo'}</div>
                             ${filaPermisos}
                         </div>
                         <div class="text-right">
@@ -7351,6 +7351,30 @@
             return `<div class="mt-1"><span class="ad-chip azul" title="${escapeHtml(t)}">📍 Obra por GPS · antes ${escapeHtml(c.de || '—')}</span></div>`;
         }
         // Etiqueta del pasante en los consolidados: "🎓 Pasante" y, si ese día pasó de su tope, cuántas horas de más.
+        // Nota de un día cargado sin marcación (p. ej. fiesta de fin de año, 18-dic): sin ella el Consolidado mostraba
+        // "--:-- a --:-- · 8 h" y no se sabía por qué. En Admin la nota se toca para cambiarla.
+        const notaActividadEmpresa = (r) => String(r?.actividad_empresa?.motivo || '').trim() || 'Día de actividad de la empresa';
+        function chipActividadEmpresa(r, editable = false) {
+            if (!r?.actividad_empresa) return '';
+            const quien = r.actividad_empresa.nombre ? `Cargado por ${r.actividad_empresa.nombre}` : 'Día cargado como trabajado';
+            const clase = 'text-[9px] text-fuchsia-900 bg-fuchsia-50 border border-fuchsia-200 rounded px-1 py-0.5 inline-block font-bold';
+            return editable
+                ? `<button type="button" class="btn-nota-actividad ${clase}" data-cedula="${escapeHtml(r.cedula || '')}" data-fecha="${escapeHtml(r.fecha || '')}" data-nota="${escapeHtml(notaActividadEmpresa(r))}" title="${escapeHtml(quien)} — clic para cambiar la nota">🎉 ${escapeHtml(notaActividadEmpresa(r))} ✏️</button>`
+                : `<span class="${clase}" title="${escapeHtml(quien)}">🎉 ${escapeHtml(notaActividadEmpresa(r))}</span>`;
+        }
+        async function editarNotaActividad(cedula, fecha, notaActual) {
+            const texto = await UI.showPrompt('Nota del día', `${diaCortoEs(fecha)} · Solo cambia el texto; las horas quedan igual.`, 'Ej: Fiesta de fin de año', { valorInicial: notaActual });
+            const nota = String(texto ?? '').trim().slice(0, 60);
+            if (!nota || nota === notaActual) return;
+            try {
+                await updateDoc(doc(db, 'empleados', cedula, 'registros', fecha), { 'actividad_empresa.motivo': nota });
+                registrarAuditoria('Nota del día de actividad cambiada', `CC ${cedula} · ${fecha}: "${notaActual}" → "${nota}"`);
+                UI.showAlert('Guardado', `El ${diaCortoEs(fecha)} quedó con la nota "${nota}".`, 'success');
+            } catch (e) {
+                console.error(e);
+                UI.showAlert('Error', 'No se pudo guardar la nota. Revisa tu conexión.', 'error');
+            }
+        }
         function chipPasante(r) {
             const ced = r?.cedula || r?.ref?.parent?.parent?.id || '';
             const p = datosPasante(ced);
@@ -7826,7 +7850,7 @@
         // ese día de la semana (jornada de la obra), sin extras ni recargos. Solo crea días que no existen (las reglas no
         // dejan pisar un día ya marcado) y puede quitar los que él cargó. Domingos y festivos no: ya son descanso pagado.
         const MOTIVO_ACTIVIDAD_EMPRESA = 'Fiesta / actividades de fin de año';
-        let supFiesta = { abierto: false, fecha: '', obra: '', quitar: new Set(), guardando: false };
+        let supFiesta = { abierto: false, fecha: '', obra: '', nota: MOTIVO_ACTIVIDAD_EMPRESA, quitar: new Set(), guardando: false };
         function horasActividadEmpresa(obra, fecha) {
             if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha || '')) return 0;
             const dow = new Date(`${fecha}T12:00:00`).getDay();
@@ -7856,7 +7880,7 @@
                 <p class="text-[11px] text-slate-500 mt-1">Para la fiesta o las actividades de fin de año: el día cuenta <b>como trabajado</b> (horario normal de ese día, sin extras) para tu personal.</p>`;
             [...porFecha.entries()].sort((a, b) => b[0].localeCompare(a[0])).forEach(([f, rs]) => {
                 const quitable = f >= hoyF || (new Date(`${hoyF}T12:00:00`) - new Date(`${f}T12:00:00`)) / 86400000 < 15;
-                inner += `<div class="flex items-center justify-between gap-2 bg-fuchsia-50 border border-fuchsia-200 rounded-xl p-2.5 mt-2"><p class="text-[12px] text-fuchsia-900"><b>${escapeHtml(diaCortoEs(f))}</b> · ${rs.length} persona${rs.length === 1 ? '' : 's'} · ${textoHorasCorto(rs[0].horas_ordinarias || 0)} c/u</p>
+                inner += `<div class="flex items-center justify-between gap-2 bg-fuchsia-50 border border-fuchsia-200 rounded-xl p-2.5 mt-2"><p class="text-[12px] text-fuchsia-900"><b>${escapeHtml(diaCortoEs(f))}</b> · ${escapeHtml(notaActividadEmpresa(rs[0]))} · ${rs.length} persona${rs.length === 1 ? '' : 's'} · ${textoHorasCorto(rs[0].horas_ordinarias || 0)} c/u</p>
                     ${quitable ? `<button type="button" class="btn-sup-fiesta-quitar btn-touch bg-white border border-rose-200 text-rose-700 px-2.5 py-1.5 rounded-lg text-[11px] font-bold" data-fecha="${escapeHtml(f)}">Quitar</button>` : ''}</div>`;
             });
             if (!supFiesta.abierto) {
@@ -7874,6 +7898,7 @@
             inner += `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
                 <div><label for="sup-fiesta-fecha" class="text-[10px] font-bold text-slate-500 uppercase block">Día</label><input type="date" id="sup-fiesta-fecha" class="w-full border border-slate-300 rounded-lg p-2 text-sm" value="${escapeHtml(f)}"></div>
                 <div><label for="sup-fiesta-obra" class="text-[10px] font-bold text-slate-500 uppercase block">Obra</label><select id="sup-fiesta-obra" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white">${obras.map(o => `<option value="${escapeHtml(o)}" ${o === supFiesta.obra ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select></div></div>`;
+            inner += `<div class="mt-2"><label for="sup-fiesta-nota" class="text-[10px] font-bold text-slate-500 uppercase block">Nota que se verá en ese día</label><input type="text" id="sup-fiesta-nota" maxlength="60" class="w-full border border-slate-300 rounded-lg p-2 text-sm" value="${escapeHtml(supFiesta.nota || '')}"></div>`;
             if (!horas) inner += `<p class="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 mt-2">Ese día es domingo, festivo o un sábado sin horario en esta obra: ya es descanso, no hace falta cargarlo.</p>`;
             else inner += `<p class="text-[12px] text-slate-700 mt-2">Cuenta <b>${textoHorasCorto(horas)}</b> ordinarias a cada persona (horario normal del ${escapeHtml(diaCortoEs(f))}). Quita la marca a quien sí vaya a trabajar ese día.</p>`;
             inner += `<div class="mt-2 max-h-72 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">${gente.length ? gente.map(p => {
@@ -7893,7 +7918,7 @@
             if (!horas || !lista.length) return;
             UI.showConfirm('¿Cargar el día de actividad?', `${diaCortoEs(f)} · ${obra}\n${lista.length} persona(s) con ${textoHorasCorto(horas)} ordinarias cada una, como día trabajado (sin extras). Si alguien sí trabaja ese día, quítale la marca antes. Puedes quitarlo después si te equivocas.`, async () => {
                 supFiesta.guardando = true; renderSupervisor();
-                const firma = { motivo: MOTIVO_ACTIVIDAD_EMPRESA, uid: auth.currentUser?.uid || '', nombre: supPerfil?.nombre || '', en: new Date().toISOString() };
+                const firma = { motivo: (supFiesta.nota || '').trim().slice(0, 60) || MOTIVO_ACTIVIDAD_EMPRESA, uid: auth.currentUser?.uid || '', nombre: supPerfil?.nombre || '', en: new Date().toISOString() };
                 const res = await Promise.allSettled(lista.map(({ cedula, r }) => setDoc(doc(db, 'empleados', cedula, 'registros', f), {
                     fecha: f, cedula, empleado_nombre: r.empleado_nombre || '', obra, cliente: r.cliente || '', autoriza: r.autoriza || '', estado: 'completado',
                     horas_ordinarias: horas, horas_extras_diurnas: 0, horas_extras_nocturnas: 0, horas_recargo_nocturno: 0, horas_dominicales: 0,
@@ -7901,7 +7926,7 @@
                 })));
                 const ok = res.filter(x => x.status === 'fulfilled').length, mal = res.length - ok;
                 res.forEach((x, i) => { if (x.status === 'rejected') console.warn('Día de actividad no cargado para', lista[i].cedula, x.reason); });
-                supFiesta = { abierto: false, fecha: '', obra, quitar: new Set(), guardando: false };
+                supFiesta = { abierto: false, fecha: '', obra, nota: MOTIVO_ACTIVIDAD_EMPRESA, quitar: new Set(), guardando: false };
                 renderSupervisor();
                 UI.showAlert(mal ? 'Cargado en parte' : 'Día cargado', `${ok} persona(s) quedaron con el ${diaCortoEs(f)} como día trabajado (${textoHorasCorto(horas)}).${mal ? ` ${mal} no se pudieron cargar: ya tenían ese día registrado (p. ej. en otra obra) o falló la conexión. Avísale a SSTA.` : ''}`, mal ? 'info' : 'success');
             }, { texto: 'Sí, cargar' });
@@ -8214,6 +8239,7 @@
                                 <td class="p-2 border-b border-slate-100 text-center font-mono text-xs"><div><span class="text-emerald-600 font-bold">${escapeHtml(r.entrada || '--:--')}</span><span class="text-slate-300 mx-1">a</span><span class="text-rose-600 font-bold">${escapeHtml(r.salida || '--:--')}</span></div>
                                     <div class="flex flex-wrap items-center justify-center gap-1 mt-0.5">
                                     ${tarde ? `<span class="text-[9px] ${r.tardanza_justificada ? 'text-indigo-700 bg-indigo-50 border-indigo-200' : 'text-rose-700 bg-rose-50 border-rose-200'} border rounded px-1 py-0.5 font-bold">${r.tardanza_justificada ? '🔵' : '🔴'} Tarde (${n2(r.minutos_tarde)}min)</span>` : ''}
+                                    ${chipActividadEmpresa(r)}
                                     ${hd ? `<span class="text-[9px] text-sky-700 bg-sky-50 border border-sky-200 rounded px-1 py-0.5 font-bold">🕖 Entrada del día ${escapeHtml(hd.entrada)}</span>` : ''}
                                     ${r.almuerzo_inicio ? `<span class="text-[9px] text-amber-600 bg-amber-50 rounded px-1 py-0.5">Alm: ${escapeHtml(r.almuerzo_inicio)}-${escapeHtml(r.almuerzo_fin || '...')}</span>` : ''}
                                     ${r.almuerzo_omitido ? '<span class="text-[9px] text-indigo-700 bg-indigo-50 border border-indigo-200 rounded px-1 py-0.5 font-bold">🍽️ Sin almuerzo</span>' : ''}
@@ -8481,6 +8507,9 @@
                 UI.showAlert('Error', 'No se pudo crear la obra.', 'error');
             }
         }
+        document.getElementById('sup-contenido').addEventListener('input', (e) => {
+            if (e.target.id === 'sup-fiesta-nota') supFiesta.nota = e.target.value; // sin redibujar, para no perder el cursor
+        });
         document.getElementById('sup-contenido').addEventListener('change', (e) => {
             if (e.target.id === 'sup-cons-mes' && /^\d{4}-\d{2}$/.test(e.target.value)) { e.target.blur(); cargarConsolidadoSupervisor(e.target.value); }
             if (e.target.id === 'sup-cons-persona') { supCons.persona = e.target.value; e.target.blur(); renderSupervisor(); }
@@ -8501,7 +8530,7 @@
             if (e.target.closest('#btn-sup-excel-tarjetas')) return supDescargarExcelTarjetas(e.target.closest('#btn-sup-excel-tarjetas'));
             if (e.target.closest('#btn-sup-excel-extras')) return supDescargarExcelExtras(e.target.closest('#btn-sup-excel-extras'));
             if (e.target.closest('#btn-sup-registro-gh')) return supDescargarRegistroGH(e.target.closest('#btn-sup-registro-gh'));
-            if (e.target.closest('#btn-sup-fiesta-abrir')) { const m = new Date(`${getTodayStr()}T12:00:00`); m.setDate(m.getDate() + 1); supFiesta = { abierto: true, fecha: m.toLocaleDateString('en-CA'), obra: supFiesta.obra, quitar: new Set(), guardando: false }; return renderSupervisor(); }
+            if (e.target.closest('#btn-sup-fiesta-abrir')) { const m = new Date(`${getTodayStr()}T12:00:00`); m.setDate(m.getDate() + 1); supFiesta = { abierto: true, fecha: m.toLocaleDateString('en-CA'), obra: supFiesta.obra, nota: MOTIVO_ACTIVIDAD_EMPRESA, quitar: new Set(), guardando: false }; return renderSupervisor(); }
             if (e.target.closest('#btn-sup-fiesta-cancelar')) { supFiesta.abierto = false; return renderSupervisor(); }
             if (e.target.closest('#btn-sup-fiesta-guardar')) return supGuardarFiesta();
             const fq = e.target.closest('.btn-sup-fiesta-quitar'); if (fq) return supQuitarFiesta(fq.dataset.fecha);
@@ -12820,6 +12849,7 @@
                                     : `<button data-cedula="${escHtml(r.cedula)}" data-fecha="${escHtml(r.fecha)}" class="btn-justificar-tardanza text-[9px] text-rose-700 bg-rose-50 border border-rose-200 rounded px-1 py-0.5 inline-flex items-center gap-1 font-bold hover:bg-rose-100 transition-colors" title="Clic para justificar por fuerza mayor (varada, calamidad, lluvia, etc.)">🔴 Tarde (${Number(r.minutos_tarde) || 0}min)</button>`
                             ) : ''}
                             ${(() => { const hd = getHorarioDiaObra(r.obra, r.fecha); return hd ? `<span class="text-[9px] text-sky-700 bg-sky-50 border border-sky-200 rounded px-1 py-0.5 inline-block font-bold" title="Hora de entrada de ese día fijada por el supervisor de la obra">🕖 Entrada del día ${escHtml(hd.entrada)} · ${escHtml(hd.por_nombre || 'supervisor')}</span>` : ''; })()}
+                            ${chipActividadEmpresa(r, true)}
                             ${avisoRelojSospechoso(r, 'entrada')}
                             ${avisoRelojSospechoso(r, 'salida')}
                             ${r.corregido_supervisor ? `<span class="text-[9px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1 py-0.5 inline-block font-bold" title="Antes: ${escHtml(r.corregido_supervisor.antes || '')} · ${escHtml(fechaHoraPermiso(r.corregido_supervisor.en))}">✏️ Corregido por ${escHtml(r.corregido_supervisor.nombre || 'supervisor')}</span>` : ''}
@@ -12889,6 +12919,9 @@
             });
             tbody.querySelectorAll('.btn-justificar-tardanza').forEach(btn => {
                 btn.addEventListener('click', () => justificarTardanza(btn.dataset.cedula, btn.dataset.fecha));
+            });
+            tbody.querySelectorAll('.btn-nota-actividad').forEach(btn => {
+                btn.addEventListener('click', () => editarNotaActividad(btn.dataset.cedula, btn.dataset.fecha, btn.dataset.nota));
             });
             tbody.querySelectorAll('.btn-quitar-justificacion').forEach(btn => {
                 btn.addEventListener('click', () => quitarJustificacionTardanza(btn.dataset.cedula, btn.dataset.fecha));
