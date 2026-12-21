@@ -1,0 +1,43 @@
+# Tarjeta de Tiempo INDIMON
+
+PWA de un solo archivo (`index.html`, JS sin framework) con Firebase Firestore 10.13 (plan Spark), publicada en GitHub Pages.
+Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola de Firebase (aquí no se despliegan).
+
+## Cómo trabajar
+- Explicar en español sencillo; el usuario está aprendiendo.
+- Mostrar capturas antes de implementar y antes de mergear.
+- Cambios de nómina o de lógica legal: mostrarlos y explicarlos antes de aplicarlos. Lo legal es solo orientativo.
+- Cambios de reglas o de datos reales: solo con autorización explícita; enviar el archivo de reglas completo.
+- Nunca pedir ni recibir llaves secretas (reCAPTCHA, tokens). No leer datos reales de producción. No forzar App Check.
+- El diagnóstico médico nunca se muestra a supervisores ni sale en exportaciones.
+- Flujo: rama `claude/...` → PR → esperar checks (test, humo, reglas) → mergear → revisar el deploy de Pages.
+- Antes de hacer push, correr lo mismo que CI: los `node tests/*.mjs` de `.github/workflows/test-jornada.yml` y `node scripts/regenerar-tailwind.mjs --check`.
+- Tailwind va compilado dentro de `index.html`: con clases nuevas, `node scripts/regenerar-tailwind.mjs`.
+- Al cambiar estáticos importantes, subir `CACHE_NAME` en `service-worker.js` (saca el aviso "Actualizar ahora").
+- No subir `firestore-debug.log`.
+
+## Reglas de negocio (decisiones de INDIMON)
+- **Jornada**: 42 h/semana por defecto: L–J 8,5 h y viernes 8 h, más 1 h de almuerzo; entrada 07:30 si la obra no tiene otra.
+  Máximo 9 h ordinarias al día. Nocturno de 19:00 a 06:00.
+- **Horario por obra** (`catalogos/listas.jornadas_obra`): reemplaza el horario por defecto. Lo que pase de la salida
+  de la obra es extra, con 15 min de tolerancia. El sábado solo tiene horario si la jornada de la obra lo incluye.
+- **Hora del día del supervisor** (`horarios_dia`): cambia la entrada esperada ese día, y la salida se corre lo mismo.
+- **Entrada temprana**: lo marcado antes de la hora oficial NO se paga, salvo que Admin marque "Entrada temprana
+  autorizada" en el registro o el supervisor haya fijado esa hora para el día.
+- **Tardanza**: 15 min de tolerancia.
+- **Almuerzo**: se descuenta 1 h (a las 12:00 por defecto). Si no almorzó, se marca "sin almuerzo" con quién lo autorizó.
+- **Extras**: quedan "por aprobar" (desde 2026-10-21). El supervisor da visto bueno y RRHH aprueba el pago.
+- **Semana con un festivo (meta 35 h, desde 2026-12-01)**: lo de después del horario sale como extra. Al dar visto
+  bueno, el supervisor pasa extras diurnas a ordinarias hasta completar 35 h (`horas_reponen_meta`); lo que sobra es extra.
+  Cuentan también los días "por revisar" que tienen horas.
+- **Permiso pagado** (los de ley y los que Admin marque como pagados) cuenta para la meta semanal.
+- **Dominical/festivo**: recargo 90 % entre jul-2026 y jun-2027 (Ley 2466); ver `recargoDominicalFestivoPorFecha`.
+- **Día de actividad de la empresa** (p. ej. fiesta de fin de año): el supervisor lo carga a su personal como día
+  trabajado (horas normales de ese día, sin extras); `actividad_empresa` en el registro.
+- **Geocerca**: margen GPS máximo de 50 m. Marcar lejos de la obra deja el día "por revisar". El supervisor puede mover
+  una geocerca máximo 1 km y con precisión de GPS menor a 100 m.
+- **Supervisores**: leen solo los registros de sus obras, no sus propios días. Pueden corregir horarios de los últimos
+  15 días y aprobar días por revisar de su obra. Solo ven los salarios que Admin comparte (`salarios_supervisores`,
+  solo de su obra) y la copia de incapacidades sin diagnóstico (`incapacidades_publicas`).
+- **Excel del supervisor GH-F-016**: un solo libro (Registro por obra con subtotales, Calendario y Datos). Factores
+  1,25 / 1,35 / 1,75 / 1,9 / 2,15 / 2,65; valor hora = salario ÷ 30 ÷ 7.
