@@ -35,6 +35,10 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
   Cuentan también los días "por revisar" que tienen horas.
 - **Permiso pagado** (los de ley y los que Admin marque como pagados) cuenta para la meta semanal.
 - **Dominical/festivo**: recargo 90 % entre jul-2026 y jun-2027 (Ley 2466); ver `recargoDominicalFestivoPorFecha`.
+- **Pasante** (convenio de práctica, no es contrato de trabajo): Admin lo marca en Colaboradores → Pasantes
+  (`catalogos/listas.pasantes`). Máx. `horas_dia` (6) de lunes a viernes no festivos = 30 h/semana; sin extras ni
+  recargos; lo de más es `excesoPasante` (aviso "🎓 Pasante · X h de más" en los consolidados). Hoy: Cristian Camilo
+  Roldán Suárez. El aprendiz SENA en etapa práctica y mayor de edad (Luis Enrique García) se calcula como planta.
 - **Día de actividad de la empresa** (p. ej. fiesta de fin de año): el supervisor lo carga a su personal como día
   trabajado (horas normales de ese día, sin extras); `actividad_empresa` en el registro.
 - **Geocerca**: margen GPS máximo de 50 m. Marcar lejos de la obra deja el día "por revisar". El supervisor puede mover
