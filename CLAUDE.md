@@ -52,6 +52,12 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
 - **Día de actividad de la empresa** (p. ej. fiesta de fin de año): el supervisor lo carga a su personal como día
   trabajado (horas normales de ese día, sin extras); `actividad_empresa` en el registro. La nota que se ve
   (`actividad_empresa.motivo`) la escribe el supervisor al cargarlo y Admin la cambia tocándola en el Consolidado.
+- **Salidas ("Voy a salir")** (colección `salidas`): la persona pide vacaciones o permiso, el supervisor da el visto bueno
+  y Admin aprueba (Admin → Salidas); el supervisor o Admin también la cargan. No reemplaza el formato con 4 firmas de
+  Permisos. Solo al aprobar Admin se escriben los días y el saldo; "Anular" lo deshace todo.
+  Vacaciones: se descuentan de lunes a sábado (no domingos ni festivos), el saldo puede quedar en negativo y esa semana
+  no se deben horas. Día libre pagado con un sábado (p. ej. el 24-dic): el supervisor escoge el sábado, que pasa a
+  "por compensar" (no se paga además como extra); si faltan horas y lo marca, el día vale completo.
 - **Geocerca**: margen GPS máximo de 50 m. Marcar lejos de la obra deja el día "por revisar". El supervisor puede mover
   una geocerca máximo 1 km y con precisión de GPS menor a 100 m.
 - **Supervisores**: leen solo los registros de sus obras, no sus propios días. Pueden corregir horarios de los últimos

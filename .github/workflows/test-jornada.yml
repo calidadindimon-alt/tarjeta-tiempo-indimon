@@ -80,6 +80,9 @@ jobs:
       - name: Probar la hoja "Tarjeta de Tiempo" del Excel del Consolidado (una por colaborador, fórmulas y novedades)
         run: node tests/test-excel-tarjeta.mjs
 
+      - name: Probar las salidas (días de vacaciones que se descuentan y meta de la semana)
+        run: node tests/test-salidas.mjs
+
       - name: Verificar que el CSS de Tailwind embebido en index.html no tenga clases faltantes
         run: node scripts/regenerar-tailwind.mjs --check
 

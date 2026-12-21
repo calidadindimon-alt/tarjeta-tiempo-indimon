@@ -785,6 +785,42 @@ service cloud.firestore {
       allow delete: if esAdmin();
     }
 
+    // SALIDAS (dic-2026, "Voy a salir"): vacaciones, permisos por horas y días libres pagados con un sábado. La persona la
+    // PIDE, el supervisor de su obra da el visto bueno y Admin la aprueba. Aquí solo se guarda la solicitud: los días, el
+    // saldo de vacaciones y el sábado los escribe Admin al aprobar (son escrituras de Admin en empleados/…).
+    function salidaBienFormada(d) {
+      return d.keys().hasOnly(['cedula', 'nombre', 'obra', 'clase', 'tipo', 'desde', 'hasta', 'dias', 'sabado', 'horas_sabado',
+               'hora_salida', 'hora_regreso', 'horas', 'remuneracion', 'nota', 'estado', 'creado_en', 'creado_por', 'supervisor']) &&
+             d.cedula is string && d.obra is string && d.nombre is string && d.nombre.size() <= 120 &&
+             fechaValida(d.desde) && fechaValida(d.hasta) && d.hasta >= d.desde &&
+             (d.get('nota', '') is string && d.get('nota', '').size() <= 300);
+    }
+    match /salidas/{id} {
+      allow read: if esAdmin() || esSupervisorDeObra(resource.data.obra) || esDuenoDe(resource.data.cedula);
+      allow create: if esAdmin() ||
+        // La persona: solo vacaciones o permiso, siempre pendiente y sin visto bueno.
+        (request.auth != null && salidaBienFormada(request.resource.data) &&
+         request.resource.data.estado == 'pendiente' && request.resource.data.clase in ['vacaciones', 'permiso'] &&
+         request.resource.data.get('supervisor', null) == null &&
+         esDuenoDe(request.resource.data.cedula) && esColaboradorActivoAutenticado(request.resource.data.cedula)) ||
+        // El supervisor, para alguien de su obra (nunca para sí mismo): queda con su visto bueno y falta Admin.
+        (request.auth != null && salidaBienFormada(request.resource.data) &&
+         request.resource.data.estado == 'visto_supervisor' && request.resource.data.clase in ['vacaciones', 'permiso', 'compensado'] &&
+         request.resource.data.get('supervisor', {}).get('uid', null) == request.auth.uid &&
+         esSupervisorDeObra(request.resource.data.obra) && noEsSuPropioDia(request.resource.data.cedula));
+      allow update: if esAdmin() ||
+        // La persona solo puede cancelar lo que sigue pendiente.
+        (request.auth != null && resource.data.estado == 'pendiente' && request.resource.data.estado == 'cancelada' &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado']) && esDuenoDe(resource.data.cedula)) ||
+        // El supervisor decide lo pendiente de su obra, firmando con su uid.
+        (request.auth != null && resource.data.estado == 'pendiente' &&
+         request.resource.data.estado in ['visto_supervisor', 'rechazada'] &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'supervisor']) &&
+         request.resource.data.supervisor.uid == request.auth.uid &&
+         esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(resource.data.cedula));
+      allow delete: if esAdmin();
+    }
+
     match /incapacidades/{id} {
       allow read: if esAdmin() || esDuenoDe(resource.data.get('trabajador_cedula', null));
       allow create, delete: if esAdmin();
