@@ -4298,6 +4298,7 @@
             const ord = Math.min(trabajadas, tope);
             return { ...res, ord: Number(ord.toFixed(2)), extD: 0, extN: 0, recNoct: 0, horas_dominicales: 0, excesoPasante: Number((trabajadas - ord).toFixed(2)) };
         }
+        const FECHA_INICIO_DOMINGO_TODO_EXTRA = '2026-11-01';
         function calcularJornadaDiaria(reg, topeOrdinarioDia = LEY.JORNADA_ORDINARIA_DIARIA) {
             if (!reg.entrada || !reg.salida) return { ord: 0, horasPermiso: 0, extD: 0, extN: 0, recNoct: 0, dominical: false, horas_dominicales: 0, minutosTarde: 0, horasDescontadasTardanza: 0 };
 
@@ -4505,6 +4506,12 @@
                 }
             } else if (diaSemana === 6 && !hoyEsDomFest) {
                 ordAntesDeTardanza = 0; // sábado: fuera del horario pactado, todo es extra
+            } else if (diaSemana === 0 && reg.fecha >= FECHA_INICIO_DOMINGO_TODO_EXTRA) {
+                // DOMINGO TODO EXTRA (dic-2026, decisión de INDIMON, desde el 01-nov-2026): el domingo no completa la meta
+                // de la semana. Todo lo trabajado ese día es extra dominical (con su recargo). Si a alguien le faltan horas
+                // para la meta (p. ej. las 35 h de la semana del festivo), se reponen entre semana (normalmente el viernes
+                // hasta las 17:00), no con el domingo. Antes el domingo salía como ordinario hasta completar la meta.
+                ordAntesDeTardanza = 0;
             } else {
                 const topeDia = Math.max(0, Math.min(LEY.JORNADA_ORDINARIA_DIARIA_MAXIMA, topeOrdinarioDia));
                 ordAntesDeTardanza = Math.min(topeDia, efectivas);
