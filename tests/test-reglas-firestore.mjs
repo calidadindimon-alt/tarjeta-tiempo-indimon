@@ -392,6 +392,42 @@ await caso(A, 'Admin sí fija la hora de cualquier obra', SI, () => setDoc(doc(a
 await caso(A, 'sí crea un supervisor y le cambia la obra', SI, async () => { await setDoc(doc(admin, 'supervisores/sup3'), { nombre: 'TRES', obras: ['BODEGA'], activo: true }); await updateDoc(doc(admin, 'supervisores/sup3'), { obras: ['PLANTA NORTE'] }); });
 await caso(C, 'NO se pone el visto bueno del supervisor en su propio día', NO, () => updateDoc(doc(ana, 'empleados/111/registros/2026-10-21'), vb('u111')));
 
+// Salidas ("Voy a salir", dic-2026): la persona pide, el supervisor de su obra da el visto bueno y Admin aprueba.
+const SAL = 'Salidas';
+const sal = (extra = {}) => ({ cedula: '111', nombre: 'ANA PRUEBA', obra: 'BODEGA', clase: 'vacaciones', desde: '2026-12-23', hasta: '2026-12-30', dias: 6, nota: '', estado: 'pendiente', creado_en: '2026-12-21T10:00:00Z', creado_por: 'colaborador', ...extra });
+const visto = (uid) => ({ uid, nombre: 'SUPER', en: '2026-12-21T11:00:00Z' });
+await caso(SAL, 'la persona sí pide sus vacaciones', SI, () => setDoc(doc(ana, 'salidas/s1'), sal()));
+await caso(SAL, 'la persona sí pide un permiso', SI, () => setDoc(doc(ana, 'salidas/s2'), sal({ clase: 'permiso', tipo: 'Calamidad doméstica', hasta: '2026-12-23', hora_salida: '08:00', hora_regreso: '10:00', horas: 2 })));
+await caso(SAL, 'la persona NO la crea ya aprobada', NO, () => setDoc(doc(ana, 'salidas/s3'), sal({ estado: 'aprobada' })));
+await caso(SAL, 'la persona NO la crea con el visto bueno puesto', NO, () => setDoc(doc(ana, 'salidas/s3'), sal({ estado: 'visto_supervisor', supervisor: visto('u111') })));
+await caso(SAL, 'la persona NO pide a nombre de otro', NO, () => setDoc(doc(ana, 'salidas/s3'), sal({ cedula: '222' })));
+await caso(SAL, 'la persona NO se compensa un sábado sola', NO, () => setDoc(doc(ana, 'salidas/s3'), sal({ clase: 'compensado', sabado: '2026-12-19' })));
+await caso(SAL, 'NO agrega campos de más', NO, () => setDoc(doc(ana, 'salidas/s3'), sal({ saldo: 99 })));
+await caso(SAL, 'NO con las fechas al revés', NO, () => setDoc(doc(ana, 'salidas/s3'), sal({ hasta: '2026-12-01' })));
+await caso(SAL, 'sin sesión NO crea', NO, () => setDoc(doc(anon, 'salidas/s3'), sal()));
+await caso(SAL, 'un intruso NO crea para quien no tiene PIN', NO, () => setDoc(doc(intruso, 'salidas/s3'), sal({ cedula: '333' })));
+await caso(SAL, 'la persona sí lista las suyas', SI, () => getDocs(query(collection(ana, 'salidas'), where('cedula', '==', '111'))));
+await caso(SAL, 'la persona NO lista las de otro', NO, () => getDocs(query(collection(ana, 'salidas'), where('cedula', '==', '222'))));
+await caso(SAL, 'sin sesión NO lee', NO, () => getDoc(doc(anon, 'salidas/s1')));
+await caso(SAL, 'el supervisor sí lista las de SU obra', SI, () => getDocs(query(collection(sup, 'salidas'), where('obra', '==', 'BODEGA'))));
+await caso(SAL, 'el supervisor NO lista las de otra obra', NO, () => getDocs(query(collection(sup, 'salidas'), where('obra', '==', 'PLANTA NORTE'))));
+await caso(SAL, 'supervisor desactivado NO lista', NO, () => getDocs(query(collection(supOff, 'salidas'), where('obra', '==', 'BODEGA'))));
+await caso(SAL, 'la persona NO se aprueba a sí misma', NO, () => updateDoc(doc(ana, 'salidas/s1'), { estado: 'aprobada' }));
+await caso(SAL, 'la persona NO cambia las fechas después de enviar', NO, () => updateDoc(doc(ana, 'salidas/s1'), { hasta: '2026-12-31' }));
+await caso(SAL, 'la persona sí cancela lo pendiente', SI, () => updateDoc(doc(ana, 'salidas/s2'), { estado: 'cancelada' }));
+await caso(SAL, 'el supervisor NO aprueba del todo (eso es de Admin)', NO, () => updateDoc(doc(sup, 'salidas/s1'), { estado: 'aprobada', supervisor: visto('sup1') }));
+await caso(SAL, 'el supervisor NO firma con el uid de otro', NO, () => updateDoc(doc(sup, 'salidas/s1'), { estado: 'visto_supervisor', supervisor: visto('sup2') }));
+await caso(SAL, 'el supervisor NO cambia los días al dar el visto bueno', NO, () => updateDoc(doc(sup, 'salidas/s1'), { estado: 'visto_supervisor', supervisor: visto('sup1'), dias: 1 }));
+await caso(SAL, 'el supervisor sí da el visto bueno', SI, () => updateDoc(doc(sup, 'salidas/s1'), { estado: 'visto_supervisor', supervisor: visto('sup1') }));
+await caso(SAL, 'la persona ya NO cancela después del visto bueno', NO, () => updateDoc(doc(ana, 'salidas/s1'), { estado: 'cancelada' }));
+await caso(SAL, 'el supervisor sí carga un día pagado con sábado', SI, () => setDoc(doc(sup, 'salidas/s4'), sal({ clase: 'compensado', desde: '2026-12-24', hasta: '2026-12-24', sabado: '2026-12-19', horas_sabado: 8, estado: 'visto_supervisor', creado_por: 'supervisor', supervisor: visto('sup1') })));
+await caso(SAL, 'el supervisor NO carga en otra obra', NO, () => setDoc(doc(sup, 'salidas/s5'), sal({ obra: 'PLANTA NORTE', estado: 'visto_supervisor', supervisor: visto('sup1') })));
+await caso(SAL, 'el supervisor NO se carga a sí mismo', NO, () => setDoc(doc(sup, 'salidas/s5'), sal({ cedula: '5050', estado: 'visto_supervisor', supervisor: visto('sup1') })));
+await caso(SAL, 'el supervisor NO escribe el saldo de vacaciones', NO, () => updateDoc(doc(sup, 'empleados_publico/111'), { dias_vacaciones_disponibles: 99 }));
+await caso(SAL, 'el supervisor NO borra', NO, () => deleteDoc(doc(sup, 'salidas/s4')));
+await caso(SAL, 'Admin sí aprueba', SI, () => updateDoc(doc(admin, 'salidas/s1'), { estado: 'aprobada', dias_descontados: 6 }));
+await caso(SAL, 'Admin sí lista todas', SI, () => getDocs(collection(admin, 'salidas')));
+
 await env.cleanup();
 const ok = resultados.filter(Boolean).length;
 console.log(`\n${ok} / ${resultados.length} comprobaciones de reglas correctas`);
