@@ -37,10 +37,17 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
 - **Almuerzo**: se descuenta 1 h (a las 12:00 por defecto). Si no almorzó, se marca "sin almuerzo" con quién lo autorizó.
 - **Extras**: quedan "por aprobar" (desde 2026-10-21). El supervisor da visto bueno y RRHH aprueba el pago.
 - **Semana con un festivo (meta 35 h, desde 2026-12-01)**: lo de después del horario sale como extra. Al dar visto
-  bueno, el supervisor pasa extras diurnas a ordinarias hasta completar 35 h (`horas_reponen_meta`); lo que sobra es extra.
-  Cuentan también los días "por revisar" que tienen horas.
-  Domingos y festivos nunca pasan a las 35 h. La cuenta única es `planReposicion35`. Admin revisa todas las obras en
-  Correcciones → "Semanas con festivo: quién no completó las 35 h".
+  bueno, el supervisor escoge de qué días pasan extras diurnas a ordinarias hasta completar 35 h (`horas_reponen_meta`; la
+  media hora del viernes va primero, máx. 9 h ordinarias al día); lo que sobra es extra. Cuentan los días "por revisar" con horas.
+  Solo cuentan los días normales: el domingo y el festivo TRABAJADOS no se tocan, no completan las 35 h ni cambian la meta.
+  La cuenta única es `planReposicion35`. Admin revisa todas las obras en Correcciones → "Semanas con festivo: quién no completó las 35 h".
+- **Horas que se deben de un festivo** (22-dic-2026, autorizado por el usuario; riesgo legal avisado, consultar RRHH/abogado):
+  lo que falte al cerrar esa semana (máx. lo que el horario no alcanza: 1,5 h, o 1 h si el festivo es viernes) se guarda en
+  `deudas_festivo` cuando Admin toca "Guardar lo que deben", y se completa con las próximas extras de días normales
+  (`horas_reponen_deuda` + `repone_deuda_festivo` en el día), el festivo más viejo primero (`planDeudaFestivo`). No cuenta
+  para la meta de la semana en que se trabaja. Admin puede completar, deshacer o "No cobrar" en Correcciones → "Horas que se
+  deben de festivos". El colaborador ve "Debes…" / "✔ Completaste…". Deber horas NO quita el domingo: ese descuento es solo por
+  ausencia injustificada (día + domingo), y el día faltado no se suma a lo que se debe.
 - **Permiso pagado** (los de ley y los que Admin marque como pagados) cuenta para la meta semanal.
 - **Dominical/festivo**: recargo 90 % entre jul-2026 y jun-2027 (Ley 2466); ver `recargoDominicalFestivoPorFecha`.
 - **Domingo todo extra (desde 2026-11-01)**: el domingo no completa la meta semanal; todo lo trabajado es extra
