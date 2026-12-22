@@ -312,6 +312,14 @@ caso('D4. Festivo entre semana (martes 8-dic) -> no cambia: ordinarias hasta el 
   reg: { fecha: '2026-12-08', entrada: '07:00', salida: '12:00' },
 }, { ord: 5, extD: 0, extN: 0, recNoct: 0, dominical: true, horas_dominicales: 5, minutosTarde: 0, horasDescontadasTardanza: 0 });
 
+// 35 h (dic-2026): el sábado respeta lo que el visto bueno pasó a completar la meta; el domingo nunca.
+caso('E1. Sábado 12-dic con 2 h que completaron las 35 -> 2 ord y 3 extra', {
+  reg: { fecha: '2026-12-12', entrada: '07:30', salida: '12:30', horas_reponen_meta: 2 }, tope: 35,
+}, { ord: 2, extD: 3, extN: 0, recNoct: 0, dominical: false, horas_dominicales: 0, minutosTarde: 0, horasDescontadasTardanza: 0 });
+caso('E2. Domingo 13-dic con horas_reponen_meta -> no se toca: todo extra', {
+  reg: { fecha: '2026-12-13', entrada: '07:30', salida: '12:30', horas_reponen_meta: 2 }, tope: 35,
+}, { ord: 0, extD: 5, extN: 0, recNoct: 0, dominical: true, horas_dominicales: 5, minutosTarde: 0, horasDescontadasTardanza: 0 });
+
 console.log('\n========== RESUMEN ==========');
 // Hora de entrada del día (nov-2026): el horario de la obra rige TODOS los días (también sábado, domingo y festivo), salvo
 // que el supervisor fije para ese día otra hora de entrada (horarios_dia): ahí se paga desde esa hora y la tardanza se mide

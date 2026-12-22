@@ -29,7 +29,7 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
   autorizada se cuenta desde la hora de citación, nunca antes de lo marcado (`entrada_temprana_citada` en el lote de
   Admin). Marcar 7:21 en una obra de 7:30 no pregunta: entra a las 7:30. El
   supervisor lo aprueba en Extras (`entrada_temprana_decision`) y el día se recalcula; las extras nuevas quedan
-  por aprobar. Admin también puede autorizar en lote en Correcciones → "Entradas antes de la hora oficial".
+  por aprobar. Al corregir un día también se marca "Lo citaron a las…". Admin también puede autorizar en lote en Correcciones → "Entradas antes de la hora oficial".
 - **Tardanza**: 15 min de tolerancia.
 - **Hora de terminación**: si marca la salida más de 15 min después de su salida a una hora que no es en punto ni y
   media (p. ej. 18:44), se le pregunta "¿A qué hora terminaste?" (18:30 o la marcada) y las horas se cuentan hasta
@@ -39,6 +39,8 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
 - **Semana con un festivo (meta 35 h, desde 2026-12-01)**: lo de después del horario sale como extra. Al dar visto
   bueno, el supervisor pasa extras diurnas a ordinarias hasta completar 35 h (`horas_reponen_meta`); lo que sobra es extra.
   Cuentan también los días "por revisar" que tienen horas.
+  Domingos y festivos nunca pasan a las 35 h. La cuenta única es `planReposicion35`. Admin revisa todas las obras en
+  Correcciones → "Semanas con festivo: quién no completó las 35 h".
 - **Permiso pagado** (los de ley y los que Admin marque como pagados) cuenta para la meta semanal.
 - **Dominical/festivo**: recargo 90 % entre jul-2026 y jun-2027 (Ley 2466); ver `recargoDominicalFestivoPorFecha`.
 - **Domingo todo extra (desde 2026-11-01)**: el domingo no completa la meta semanal; todo lo trabajado es extra

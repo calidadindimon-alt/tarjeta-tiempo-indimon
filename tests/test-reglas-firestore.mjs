@@ -313,6 +313,12 @@ await caso(S, 'NO corrige un día por revisar aunque no cambie el estado', NO, (
 await caso(S, 'NO corrige un día de hace 35 días', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE35}`), corr()));
 await caso(S, 'NO inventa una hora de terminación al corregir', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE20}`), corr('sup1', { salida_trabajo_hasta: '18:00' })));
 await caso(S, 'sí corrige un día de hace 20 días y quita la hora de terminación', SI, () => updateDoc(doc(sup, `empleados/111/registros/${HACE20}`), corr('sup1', { salida_trabajo_hasta: null })));
+await caso(S, 'sí corrige diciendo que lo citó a esa hora', SI, () => updateDoc(doc(sup, `empleados/111/registros/${HACE20}`), corr('sup1', { entrada_temprana_autorizada: true, entrada_temprana_citada: '07:00' })));
+await caso(S, 'NO guarda una citación que no es una hora', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE20}`), corr('sup1', { entrada_temprana_citada: 'siempre' })));
+await env.withSecurityRulesDisabled(async (ctx) => { const db = ctx.firestore(); for (const f of ['2026-12-11', '2026-12-13']) await setDoc(doc(db, `empleados/111/registros/${f}`), { fecha: f, obra: 'BODEGA', estado: 'completado', entrada: '07:30', salida: '17:00', ...CERO, horas_ordinarias: 8, horas_extras_diurnas: 0.5, extras_estado: 'por_aprobar' }); });
+const pasa35 = { horas_ordinarias: 8.5, horas_extras_diurnas: 0, horas_reponen_meta: 0.5, extras_supervisor: { estado: 'aprobada', uid: 'sup1', horas: 0 } };
+await caso(S, 'sí pasa la media hora del viernes a las 35 h', SI, () => updateDoc(doc(sup, 'empleados/111/registros/2026-12-11'), pasa35));
+await caso(S, 'NO pasa horas del domingo a las 35 h', NO, () => updateDoc(doc(sup, 'empleados/111/registros/2026-12-13'), pasa35));
 await caso(S, 'NO corrige un día de otra obra', NO, () => updateDoc(doc(sup, `empleados/222/registros/${HACE3}`), corr()));
 await caso(S, 'NO firma la corrección con el nombre de otro', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE3}`), corr('otro')));
 await caso(S, 'NO pone más horas que las del turno', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE3}`), corr('sup1', { horas_ordinarias: 14 })));
