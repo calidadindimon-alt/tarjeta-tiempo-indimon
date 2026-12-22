@@ -1308,7 +1308,7 @@
                 </div>
                 <!-- 22-dic-2026: lo que quedó debiendo cada uno de un festivo (deudas_festivo). -->
                 <div class="bg-amber-50 p-4 rounded-2xl shadow-sm border border-amber-200 mt-4 mb-2">
-                    <h3 class="font-bold text-amber-800 mb-1 flex items-center gap-2 text-sm"><i class="ph-bold ph-clock-counter-clockwise text-lg"></i> Horas que se deben de festivos</h3>
+                    <h3 class="font-bold text-amber-800 mb-1 flex items-center gap-2 text-sm"><i class="ph-bold ph-clock-counter-clockwise text-lg"></i> Horas que faltan para las 35 h</h3>
                     <p class="text-[11px] text-slate-600 mb-3">Lo que faltó para las 35 h se completa con las próximas extras de días normales. Domingos y festivos no se tocan. Para empezar, revisa arriba la semana del festivo (ya terminada) y toca <b>"Guardar lo que deben"</b>.</p>
                     <button id="btn-deudas-ver" type="button" class="btn-touch bg-amber-700 hover:bg-amber-800 text-white font-bold py-2 px-6 rounded-xl shadow-sm text-sm">Ver quién debe</button>
                     <div id="deudas-resultado" class="mt-3"></div>
@@ -8182,8 +8182,8 @@
         function pintarMisFestivos(guardadas, semanas) {
             const h = textoHorasCorto, limite = sumaDiasSup(getTodayStr(), -30), avisos = [];
             const con = (dias) => dias.length ? ` Se completó con: ${dias.sort((a, b) => a[0].localeCompare(b[0])).map(([f, x]) => `${escapeHtml(diaCortoEs(f))} (${h(x)})`).join(', ')}.` : '';
-            const debes = (f, x, texto) => avisos.push([f, `<div class="bg-amber-50 border border-amber-200 rounded-2xl p-3"><p class="text-sm text-amber-900"><b>Debes ${h(x)} del festivo del ${escapeHtml(nombreFestivo(f))}</b><br>${texto}</p></div>`]);
-            const listo = (f, dias) => avisos.push([f, `<div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-3"><p class="text-sm text-emerald-900"><b>✔ Completaste las 35 h del festivo del ${escapeHtml(nombreFestivo(f))}</b>${con(dias)}</p></div>`]);
+            const debes = (f, x, texto) => avisos.push([f, `<div class="bg-amber-50 border border-amber-200 rounded-2xl p-3"><p class="text-sm text-amber-900"><b>Debes ${h(x)} para completar las 35 h</b> (semana del festivo del ${escapeHtml(nombreFestivo(f))})<br>${texto}</p></div>`]);
+            const listo = (f, dias) => avisos.push([f, `<div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-3"><p class="text-sm text-emerald-900"><b>✔ Completaste las 35 h</b> (semana del festivo del ${escapeHtml(nombreFestivo(f))}).${con(dias)}</p></div>`]);
             guardadas.forEach(d => {
                 if (d.estado === 'perdonada') return;
                 if (d.saldo > 0.009) debes(d.festivo, d.saldo, `${d.saldo < d.debe - 0.009 ? `Ya completaste ${h(d.debe - d.saldo)}. ` : ''}Se completa con tus próximas horas extra de días normales. Domingos y festivos no se tocan.`);
@@ -8651,7 +8651,7 @@
         // Tarjeta "Semanas de 35 h": todo el personal de tus obras en las semanas con festivo ya empezadas (últimos 45 días).
         function htmlDeudasSup(tarjeta) {
             const filas = supDeudas.filter(d => d.saldo > 0.009).sort((a, b) => a.nombre.localeCompare(b.nombre) || a.festivo.localeCompare(b.festivo)); if (!filas.length) return '';
-            return tarjeta(`<p class="font-bold text-slate-800">Horas de festivos por completar</p><p class="text-[11px] text-slate-500 mt-1">Se completan con las próximas extras de días normales, cuando des el visto bueno. Domingos y festivos no se tocan.</p><div class="divide-y divide-slate-100 mt-1">${filas.map(d => `<button type="button" class="btn-sup-ver btn-touch w-full text-left flex items-center justify-between gap-2 py-2" data-cedula="${escapeHtml(d.cedula)}" data-fecha="${getTodayStr()}"><span class="min-w-0"><b class="text-sm text-slate-800">${escapeHtml(d.nombre)}</b><span class="block text-[11px] text-slate-500">Festivo del ${escapeHtml(nombreFestivo(d.festivo))}${d.saldo < d.debe - 0.009 ? ` · ya completó ${textoHorasCorto(d.debe - d.saldo)}` : ''}</span></span><b class="text-sm text-amber-700 whitespace-nowrap">Debe ${textoHorasCorto(d.saldo)}</b></button>`).join('')}</div>`);
+            return tarjeta(`<p class="font-bold text-slate-800">Horas por completar de las 35 h</p><p class="text-[11px] text-slate-500 mt-1">Se completan con las próximas extras de días normales, cuando des el visto bueno. Domingos y festivos no se tocan.</p><div class="divide-y divide-slate-100 mt-1">${filas.map(d => `<button type="button" class="btn-sup-ver btn-touch w-full text-left flex items-center justify-between gap-2 py-2" data-cedula="${escapeHtml(d.cedula)}" data-fecha="${getTodayStr()}"><span class="min-w-0"><b class="text-sm text-slate-800">${escapeHtml(d.nombre)}</b><span class="block text-[11px] text-slate-500">Semana del festivo del ${escapeHtml(nombreFestivo(d.festivo))}${d.saldo < d.debe - 0.009 ? ` · ya completó ${textoHorasCorto(d.debe - d.saldo)}` : ''}</span></span><b class="text-sm text-amber-700 whitespace-nowrap">Debe ${textoHorasCorto(d.saldo)}</b></button>`).join('')}</div>`);
         }
         function htmlSemanas35Sup(tarjeta, todos) {
             const hoyF = getTodayStr();
@@ -8762,7 +8762,7 @@
         }
         function cajaDeudaSup(p, regs, pasan35) {
             const deudas = deudasDe(p.cedula).sort((a, b) => a.festivo.localeCompare(b.festivo)); if (!deudas.length) return '';
-            const titulo = `Debe ${deudas.map(d => `${textoHorasCorto(d.saldo)} del festivo del ${escapeHtml(nombreFestivo(d.festivo))}`).join(' y ')}`;
+            const titulo = `Debe ${deudas.map(d => `${textoHorasCorto(d.saldo)} de las 35 h (semana del festivo del ${escapeHtml(nombreFestivo(d.festivo))})`).join(' y ')}`;
             const posibles = regs.filter(r => r.estado === 'completado' && estadoExtras(r) === 'por_aprobar' && (r.horas_extras_diurnas || 0) - (pasan35.get(r.ref.path) || 0) > 0.009 && !esDominicalOFestivo(r.fecha) && !(Number(r.horas_reponen_deuda) > 0) && getRangoSemana(r.fecha)[0] > deudas[0].lunes).sort((a, b) => a.fecha.localeCompare(b.fecha));
             if (!posibles.length) return `<div class="bg-amber-50 border border-amber-200 rounded-xl p-3 my-2"><p class="text-sm text-amber-900"><b>${titulo}</b><br>Se completa cuando haga horas extra en días normales (domingos y festivos no se tocan).</p></div>`;
             const plan = planDeudaSup(p.cedula, posibles.filter(r => !supNoUsar.has(r.ref.path)), pasan35);
@@ -8783,7 +8783,7 @@
                 return `<span class="block text-[11px] ${plan.quedaFaltando > 0.009 ? 'text-rose-700' : 'text-sky-700'}">↺ ${semana}: le faltan ${textoHorasCorto(est.faltan)}. Al dar visto bueno, ${textoHorasCorto(plan.pasan)} las completan${plan.quedaFaltando > 0.009 ? ` y aún le faltan ${textoHorasCorto(plan.quedaFaltando)}` : ''}</span>`;
             }).join('');
             const pago = debe > 0 ? planDeudaSup(cedula, rs, pasan35).pasan : 0;
-            return lineas + (debe > 0 ? `<span class="block text-[11px] text-amber-800">↺ Debe ${textoHorasCorto(debe)} de festivos: al dar visto bueno, ${pago > 0.009 ? `${textoHorasCorto(pago)} las completan` : 'estos días no las completan'}</span>` : '');
+            return lineas + (debe > 0 ? `<span class="block text-[11px] text-amber-800">↺ Debe ${textoHorasCorto(debe)} de las 35 h: al dar visto bueno, ${pago > 0.009 ? `${textoHorasCorto(pago)} las completan` : 'estos días no las completan'}</span>` : '');
         }
 
         // ---- Pendientes ----
@@ -8846,7 +8846,7 @@
             if (p.nTem) l.push(pastillaSup('Entrada antes de la hora', am));
             if (p.salida) l.push(pastillaSup(p.salida.clase === 'permiso' ? 'Pide permiso' : 'Pide vacaciones', 'text-indigo-700 bg-indigo-50 border-indigo-200'));
             if (p.incap) l.push(pastillaSup('Incapacidad', ro));
-            if (debeSup(p.cedula) > 0) l.push(pastillaSup(`Debe ${textoHorasCorto(debeSup(p.cedula))} de festivos`, am));
+            if (debeSup(p.cedula) > 0) l.push(pastillaSup(`Debe ${textoHorasCorto(debeSup(p.cedula))} de las 35 h`, am));
             else if (p.debe) l.push(pastillaSup(`Faltan ${textoHorasCorto(p.est.faltan)}`, ro));
             return l.join('') || (!p.regs.length ? pastillaSup('Sin registros', 'text-slate-500 bg-slate-50 border-slate-200') : p.est.faltan > 0.009 && p.cerrada && !p.incap ? pastillaSup(`Faltan ${textoHorasCorto(p.est.faltan)} (menos de 15 min)`, 'text-slate-500 bg-slate-50 border-slate-200') : pastillaSup('✔ Al día', 'text-emerald-700 bg-emerald-50 border-emerald-200'));
         }
@@ -8860,7 +8860,7 @@
             if (r.tipo_permiso && !r.salida_id) chips.push(pastillaSup(escapeHtml(r.tipo_permiso), 'text-violet-700 bg-violet-50 border-violet-200'));
             (r.salidas_permiso || []).filter(x => x && x.sale).forEach(x => chips.push(pastillaSup(`${escapeHtml(x.motivo || 'Permiso')} ${escapeHtml(x.sale)}–${x.sin_regreso ? 'no volvió' : escapeHtml(x.vuelve || '…')}`, 'text-violet-700 bg-violet-50 border-violet-200')));
             if (n2(r.horas_reponen_meta) > 0) chips.push(pastillaSup(`${textoHorasCorto(n2(r.horas_reponen_meta))} completaron las 35 h`, 'text-emerald-700 bg-emerald-50 border-emerald-200'));
-            if (n2(r.horas_reponen_deuda) > 0) chips.push(pastillaSup(`${textoHorasCorto(n2(r.horas_reponen_deuda))} completaron el festivo del ${escapeHtml(nombreFestivo(r.repone_deuda_festivo))}`, 'text-emerald-700 bg-emerald-50 border-emerald-200'));
+            if (n2(r.horas_reponen_deuda) > 0) chips.push(pastillaSup(`${textoHorasCorto(n2(r.horas_reponen_deuda))} completaron las 35 h (semana del ${escapeHtml(nombreFestivo(r.repone_deuda_festivo))})`, 'text-emerald-700 bg-emerald-50 border-emerald-200'));
             if (r.corregido_supervisor) chips.push(pastillaSup(`Corregido por ${escapeHtml(r.corregido_supervisor.nombre || 'supervisor')}`, 'text-amber-800 bg-amber-50 border-amber-200'));
             const gps = (loc, t) => loc ? ` · <a href="https://www.google.com/maps?q=${Number(loc.lat)},${Number(loc.lng)}" target="_blank" rel="noopener" class="text-blue-600 underline">GPS ${t}</a>` : '';
             const horario = pasado ? '' : `${escapeHtml(r.entrada || '--:--')} a ${escapeHtml(r.salida || (r.estado === 'activo' ? 'en turno' : '--:--'))}${r.almuerzo_inicio ? ` · almuerzo ${escapeHtml(r.almuerzo_inicio)}–${escapeHtml(r.almuerzo_fin || '…')}` : ''}${gps(r.loc_entrada, 'entrada')}${gps(r.loc_salida, 'salida')}`;
@@ -8872,7 +8872,7 @@
             if (tempranaPendienteSup(r)) acc += botonesTempranaSup(r);
             if (porAprobar) acc += extraPendienteSup(r) ? botonSup('btn-sup-vb', pasa35 + pasaDeuda > 0 ? `✔ Sí: ${[pasa35 > 0 ? `${textoHorasCorto(pasa35)} pasan a las 35 h` : '', pasaDeuda > 0 ? `${textoHorasCorto(pasaDeuda)} completan lo que debe` : ''].filter(Boolean).join(' y ')}${ext - pasa35 - pasaDeuda > 0.009 ? ` y ${textoHorasCorto(Math.round((ext - pasa35 - pasaDeuda) * 100) / 100)} quedan extra` : ''}` : '✔ Sí se trabajaron', ruta, 'si') + botonSup('btn-sup-no', '✖ No', ruta, 'no')
                 : r.extras_supervisor?.estado === 'aprobada' ? botonSup('btn-sup-no', 'Cambiar a no autorizadas', ruta, 'gris') : botonSup('btn-sup-vb', 'Cambiar a sí se trabajaron', ruta, 'gris');
-            if (n2(r.horas_reponen_deuda) > 0) lapiz = '<p class="text-[10px] text-slate-500 mt-1">Completó un festivo: lo corrige Admin</p>';
+            if (n2(r.horas_reponen_deuda) > 0) lapiz = '<p class="text-[10px] text-slate-500 mt-1">Completó unas 35 h: lo corrige Admin</p>';
             else if (r.estado === 'completado' && !r.salida_id && !r.actividad_empresa && puedeCorregirSupervisor(f) && !esDiaPropioSupervisor(r)) {
                 // Día sin nada por decidir: el lápiz va pequeño al lado de las horas, para que la lista sea corta.
                 if (acc) acc += botonSup('btn-sup-editar', '✏️ Corregir', { cedula: ced, fecha: f }, 'gris');
@@ -9200,7 +9200,7 @@
                             if (!pagos.has(deuda.id)) pagos.set(deuda.id, { deuda, dias: {} });
                             pagos.get(deuda.id).dias[r.fecha] = h;
                         });
-                        resumen.push(`${rs[0].empleado_nombre || cedula}: ${textoHorasCorto(plan.pasan)} completaron lo que debía de festivos${plan.quedaDebiendo > 0.009 ? ` (aún debe ${textoHorasCorto(plan.quedaDebiendo)})` : ' (ya quedó al día)'}`);
+                        resumen.push(`${rs[0].empleado_nombre || cedula}: ${textoHorasCorto(plan.pasan)} completaron lo que debía de las 35 h${plan.quedaDebiendo > 0.009 ? ` (aún debe ${textoHorasCorto(plan.quedaDebiendo)})` : ' (ya quedó al día)'}`);
                     });
                 }
                 // Los días de una persona y lo que debe van en el MISMO lote: o se guarda todo o nada.
@@ -11321,7 +11321,7 @@
                 const snapExistente = await getDoc(refExistente);
                 if (snapExistente.exists()) {
                     const ex = snapExistente.data();
-                    if (Number(ex.horas_reponen_deuda) > 0) return UI.showAlert('Este día completó un festivo', 'Primero toca "Deshacer" en Correcciones → Horas que se deben de festivos.', 'info');
+                    if (Number(ex.horas_reponen_deuda) > 0) return UI.showAlert('Este día completó las 35 h de otra semana', 'Primero toca "Deshacer" en Correcciones → Horas que faltan para las 35 h.', 'info');
                     const teniaEvidencia = !!(ex.foto_entrada || ex.foto_salida || ex.loc_entrada || ex.loc_salida);
                     const advertencia = teniaEvidencia
                         ? `Ya existe un registro guardado para ${fecha}, con foto y/o ubicación GPS del fichaje real del colaborador. Si continúas, ESE registro (incluida la foto y el GPS) se reemplaza por completo por lo que acabas de escribir, y no se puede deshacer.\n\n¿Seguro que quieres sobrescribirlo?`
@@ -11843,7 +11843,7 @@
             if (!filas.length) { cont.innerHTML = `<p class="text-sm text-emerald-700 font-semibold">✔ Las ${personas} personas de esa semana completaron las 35 h.</p>`; return; }
             const obras = [...new Set(filas.map(f => f.obra))];
             cont.innerHTML = `<p class="text-[12px] text-slate-700 mb-2"><b>${filas.length} de ${personas} personas</b> no completaron la semana del ${escapeHtml(diaCortoEs(lunes))} al ${escapeHtml(diaCortoEs(getRangoSemana(lunes)[1]))}. <button type="button" id="btn-rev35-todos" class="underline font-bold text-blue-700">Marcar todas las extras</button></p>
-                <div class="overflow-x-auto bg-white border border-slate-200 rounded-xl"><table class="w-full text-left text-[12px]" style="min-width:640px"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="p-2">Colaborador</th><th class="p-2">Lleva</th><th class="p-2">Extras que pasan</th><th class="p-2">Entrada sin contar</th><th class="p-2">Quedaría</th><th class="p-2">Debe del festivo</th><th class="p-2">Además</th></tr></thead><tbody>${obras.map(o => `<tr><td colspan="7" class="p-2 bg-slate-50 font-bold text-slate-700">${escapeHtml(o || 'Sin obra')}</td></tr>` + filas.map((f, i) => f.obra !== o ? '' : `<tr class="border-t border-slate-100"><td class="p-2 font-semibold text-slate-800">${escapeHtml(f.nombre)}</td><td class="p-2">${h(f.est.ord)}<span class="block text-[11px] text-rose-700">faltan ${h(f.est.faltan)}</span></td>
+                <div class="overflow-x-auto bg-white border border-slate-200 rounded-xl"><table class="w-full text-left text-[12px]" style="min-width:640px"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="p-2">Colaborador</th><th class="p-2">Lleva</th><th class="p-2">Extras que pasan</th><th class="p-2">Entrada sin contar</th><th class="p-2">Quedaría</th><th class="p-2">Debe</th><th class="p-2">Además</th></tr></thead><tbody>${obras.map(o => `<tr><td colspan="7" class="p-2 bg-slate-50 font-bold text-slate-700">${escapeHtml(o || 'Sin obra')}</td></tr>` + filas.map((f, i) => f.obra !== o ? '' : `<tr class="border-t border-slate-100"><td class="p-2 font-semibold text-slate-800">${escapeHtml(f.nombre)}</td><td class="p-2">${h(f.est.ord)}<span class="block text-[11px] text-rose-700">faltan ${h(f.est.faltan)}</span></td>
                     <td class="p-2">${f.plan.pasan > 0 ? `<label class="flex items-center gap-1.5"><input type="checkbox" class="rev35-ext w-4 h-4 shrink-0" data-i="${i}"><span>${h(f.plan.pasan)}<span class="block text-[11px] text-slate-500">${f.plan.dias.map(d => escapeHtml(diaCortoEs(d.r.fecha))).join('; ')}</span></span></label>` : '—'}</td>
                     <td class="p-2">${f.tempranas.length ? `<label class="flex items-center gap-1.5"><input type="checkbox" class="rev35-tem w-4 h-4 shrink-0" data-i="${i}"><span>${f.tempranas.map(t => `${escapeHtml(diaCortoEs(t.r.fecha))}: desde ${escapeHtml(t.citada)} (+${h(t.h)})`).join('<br>')}</span></label>` : '—'}</td>
                     <td class="p-2 font-bold" id="rev35-q-${i}"></td><td class="p-2">${f.debe > 0 ? `<b class="text-amber-800">${h(f.debe)}</b>` : '—'}${f.plan.pasan > 0.009 && f.debe > 0 ? '<span class="block text-[11px] text-slate-500">decide antes sus extras</span>' : ''}</td><td class="p-2 text-[11px] text-slate-500">${[f.sin.length ? `Sin registro: ${f.sin.map(diaCortoEs).map(escapeHtml).join('; ')}` : '', f.revisar ? `${f.revisar} día(s) por revisar` : ''].filter(Boolean).join('<br>') || '—'}</td></tr>`).join('')).join('')}</tbody></table></div>
@@ -11903,9 +11903,9 @@
                 });
                 if (debe > 0) hechos.push(f.nombre);
             }
-            registrarAuditoria('Guardar horas que se deben de un festivo (Admin)', `Festivo del ${festivo}: ${hechos.join(', ') || 'nadie'}`);
+            registrarAuditoria('Guardar horas que faltan para las 35 h (Admin)', `Festivo del ${festivo}: ${hechos.join(', ') || 'nadie'}`);
             verDeudasFestivo(); btn.disabled = false;
-            UI.showAlert('Listo', `${hechos.length} persona(s) quedaron con horas por completar del festivo del ${nombreFestivo(festivo)}.${esperan.length ? `\n\nNo se guardaron, porque tienen extras de esa semana por decidir: ${esperan.join(', ')}. Márcalas en "Extras que pasan" o espera el visto bueno del supervisor.` : ''}`, 'success');
+            UI.showAlert('Listo', `${hechos.length} persona(s) quedaron con horas por completar de las 35 h de la semana del festivo del ${nombreFestivo(festivo)}.${esperan.length ? `\n\nNo se guardaron, porque tienen extras de esa semana por decidir: ${esperan.join(', ')}. Márcalas en "Extras que pasan" o espera el visto bueno del supervisor.` : ''}`, 'success');
         }
         let deudasAdmin = [];
         async function verDeudasFestivo() {
@@ -11913,9 +11913,9 @@
             try { deudasAdmin = (await getDocs(query(collection(db, 'deudas_festivo'), orderBy('festivo', 'desc'), fsLimit(400)))).docs.map(datosDeDoc); }
             catch (e) { console.error(e); cont.innerHTML = '<p class="text-sm text-rose-700">No se pudieron leer. Si es la primera vez, falta publicar las reglas nuevas en Firebase.</p>'; return; }
             const orden = deudasAdmin.filter(d => d.debe > 0 || Object.keys(d.pagos || {}).length).sort((a, b) => (b.saldo > 0.009) - (a.saldo > 0.009) || b.festivo.localeCompare(a.festivo) || a.nombre.localeCompare(b.nombre)), pend = orden.filter(d => d.saldo > 0.009);
-            if (!orden.length) { cont.innerHTML = '<p class="text-sm text-slate-600">Nadie tiene horas de festivos guardadas.</p>'; return; }
+            if (!orden.length) { cont.innerHTML = '<p class="text-sm text-slate-600">Nadie tiene horas guardadas por completar.</p>'; return; }
             const b = (clase, id, t, extra = '') => `<button type="button" class="${clase} btn-touch text-[12px] font-bold border border-slate-300 bg-white text-slate-700 rounded-lg px-2.5 py-1.5" data-id="${escapeHtml(id)}" ${extra}>${t}</button>`;
-            cont.innerHTML = `<p class="text-[12px] text-slate-700 mb-2"><b>${new Set(pend.map(d => d.cedula)).size} persona(s)</b> deben ${h(pend.reduce((a, d) => a + d.saldo, 0))} en total.</p><div class="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">${orden.map(d => `<div class="p-3 flex flex-wrap items-start justify-between gap-2"><div class="min-w-0"><b class="text-sm text-slate-800">${escapeHtml(d.nombre)}</b><span class="block text-[11px] text-slate-500">Festivo del ${escapeHtml(nombreFestivo(d.festivo))} · faltaron ${h(d.debe)}${d.obra ? ` · ${escapeHtml(d.obra)}` : ''}</span>
+            cont.innerHTML = `<p class="text-[12px] text-slate-700 mb-2"><b>${new Set(pend.map(d => d.cedula)).size} persona(s)</b> deben ${h(pend.reduce((a, d) => a + d.saldo, 0))} en total.</p><div class="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">${orden.map(d => `<div class="p-3 flex flex-wrap items-start justify-between gap-2"><div class="min-w-0"><b class="text-sm text-slate-800">${escapeHtml(d.nombre)}</b><span class="block text-[11px] text-slate-500">Semana del festivo del ${escapeHtml(nombreFestivo(d.festivo))} · faltaron ${h(d.debe)}${d.obra ? ` · ${escapeHtml(d.obra)}` : ''}</span>
                 ${Object.entries(d.pagos || {}).sort((x, y) => x[0].localeCompare(y[0])).map(([f, x]) => `<span class="flex items-center gap-2 text-[12px] text-emerald-700 mt-1">✔ ${escapeHtml(diaCortoEs(f))}: ${h(x)} <button type="button" class="btn-deuda-deshacer btn-touch underline text-slate-600" data-id="${escapeHtml(d.id)}" data-fecha="${escapeHtml(f)}">Deshacer</button></span>`).join('')}</div>
                 <div class="flex flex-wrap items-center gap-2">${d.estado === 'perdonada' ? '<b class="text-[12px] text-slate-500">No se cobra</b>' : d.saldo > 0.009 ? `<b class="text-sm text-amber-800">Debe ${h(d.saldo)}</b>${b('btn-deuda-completar', d.id, 'Completar con extras')}${b('btn-deuda-perdonar', d.id, 'No cobrar')}` : '<b class="text-[12px] text-emerald-700">✔ Completo</b>'}</div></div>`).join('')}</div>`;
         }
@@ -11937,7 +11937,7 @@
                         dias.forEach(({ h, ref: rr, a }) => tx.update(rr, { horas_ordinarias: r2((a.horas_ordinarias || 0) + h), horas_extras_diurnas: r2((a.horas_extras_diurnas || 0) - h), horas_reponen_deuda: h, repone_deuda_festivo: d.festivo }));
                         tx.update(ref, camposPagoDeuda({ ...x, id }, Object.fromEntries(plan.dias.map(k => [k.r.fecha, k.h])), auth.currentUser.uid, auth.currentUser.email || 'Admin', new Date().toISOString()));
                     });
-                    registrarAuditoria('Completar horas de un festivo (Admin)', `${d.nombre} · festivo del ${d.festivo}: ${plan.dias.map(k => `${k.r.fecha} ${k.h} h`).join(', ')}`);
+                    registrarAuditoria('Completar las 35 h con extras de otra semana (Admin)', `${d.nombre} · festivo del ${d.festivo}: ${plan.dias.map(k => `${k.r.fecha} ${k.h} h`).join(', ')}`);
                     await verDeudasFestivo();
                 } catch (e) { console.error(e); UI.showAlert('No se guardó', e.message === 'cambio' ? 'Alguien cambió esos días mientras tanto. Toca otra vez "Ver quién debe".' : 'Revisa tu conexión e inténtalo otra vez.', 'error'); }
             }, { texto: 'Completar' });
@@ -11953,7 +11953,7 @@
                     const perdonada = x.estado === 'perdonada', saldo = perdonada ? 0 : Math.max(0, r2(x.debe - Object.values(pagos).reduce((t, v) => t + v, 0)));
                     tx.update(ref, { pagos, saldo, obras: saldo > 0.009 ? (x.obra || '').split(' · ').filter(Boolean) : [], v: (x.v || 0) + 1, actualizado: { uid: auth.currentUser.uid, nombre: auth.currentUser.email || 'Admin', en: new Date().toISOString() } });
                 });
-                registrarAuditoria('Deshacer horas que completaron un festivo (Admin)', `${id} · ${fecha}`);
+                registrarAuditoria('Deshacer horas que completaron las 35 h (Admin)', `${id} · ${fecha}`);
                 await verDeudasFestivo();
             } catch (e) { console.error(e); UI.showAlert('Error', 'No se pudo deshacer. Revisa tu conexión.', 'error'); }
         }
@@ -11961,7 +11961,7 @@
             try {
                 await runTransaction(db, async (tx) => { const ref = doc(db, 'deudas_festivo', id), x = (await tx.get(ref)).data();
                     tx.update(ref, { saldo: 0, obras: [], estado: 'perdonada', v: (x.v || 0) + 1, actualizado: { uid: auth.currentUser.uid, nombre: auth.currentUser.email || 'Admin', en: new Date().toISOString() } }); });
-                registrarAuditoria('No cobrar horas de un festivo (Admin)', id);
+                registrarAuditoria('No cobrar horas de las 35 h (Admin)', id);
                 await verDeudasFestivo();
             } catch (e) { console.error(e); UI.showAlert('Error', 'No se pudo guardar. Revisa tu conexión.', 'error'); }
         }
@@ -11969,14 +11969,14 @@
         document.getElementById('deudas-resultado').addEventListener('click', (e) => {
             const b = e.target.closest('button'); if (!b) return; const d = deudasAdmin.find(x => x.id === b.dataset.id); if (!d) return;
             if (b.classList.contains('btn-deuda-completar')) return completarDeudaAdmin(d.id).catch(err => { console.error(err); UI.showAlert('Error', 'No se pudieron leer sus días. Revisa tu conexión.', 'error'); });
-            if (b.classList.contains('btn-deuda-perdonar')) return UI.showConfirm('¿No cobrar esas horas?', `${d.nombre} ya no debe ${textoHorasCorto(d.saldo)} del festivo del ${nombreFestivo(d.festivo)}. Sus próximas extras se pagan completas.`, () => perdonarDeuda(d.id), { texto: 'No cobrar' });
+            if (b.classList.contains('btn-deuda-perdonar')) return UI.showConfirm('¿No cobrar esas horas?', `${d.nombre} ya no debe ${textoHorasCorto(d.saldo)} de las 35 h de la semana del festivo del ${nombreFestivo(d.festivo)}. Sus próximas extras se pagan completas.`, () => perdonarDeuda(d.id), { texto: 'No cobrar' });
             if (b.classList.contains('btn-deuda-deshacer')) return UI.showConfirm('¿Deshacer?', `Las ${textoHorasCorto(d.pagos[b.dataset.fecha])} del ${diaCortoEs(b.dataset.fecha)} vuelven a ser extra por aprobar.${d.estado === 'perdonada' ? '' : ` ${d.nombre} vuelve a deberlas.`}`, () => deshacerPagoDeuda(d.id, b.dataset.fecha), { texto: 'Deshacer' });
         });
         document.getElementById('btn-rev35').addEventListener('click', revisar35Todas);
         document.getElementById('rev35-resultado').addEventListener('change', totalesRev35);
         document.getElementById('rev35-resultado').addEventListener('click', (e) => {
             if (e.target.closest('#btn-rev35-todos')) { document.querySelectorAll('#rev35-resultado .rev35-ext').forEach(x => { x.checked = true; }); totalesRev35(); }
-            if (e.target.closest('#btn-rev35-deben')) return UI.showConfirm('¿Guardar lo que deben?', 'Cada uno verá en su tarjeta cuántas horas debe de este festivo, y sus próximas extras de días normales las completan. Si algo cambia, puedes guardarlo otra vez.', () => guardarDeudasFestivo().catch(err => { console.error(err); UI.showAlert('No se guardó', 'Si es la primera vez, falta publicar las reglas nuevas en Firebase.', 'error'); }), { texto: 'Guardar' });
+            if (e.target.closest('#btn-rev35-deben')) return UI.showConfirm('¿Guardar lo que deben?', 'Cada uno verá en su tarjeta cuántas horas le faltan para las 35 h de esa semana, y sus próximas extras de días normales las completan. Si algo cambia, puedes guardarlo otra vez.', () => guardarDeudasFestivo().catch(err => { console.error(err); UI.showAlert('No se guardó', 'Si es la primera vez, falta publicar las reglas nuevas en Firebase.', 'error'); }), { texto: 'Guardar' });
             if (e.target.closest('#btn-rev35-aplicar')) UI.showConfirm('¿Completar las 35 h?', `${marcadas35('rev35-ext').size} persona(s) con extras que pasan a ordinarias y ${marcadas35('rev35-tem').size} con entrada antes de la hora. Queda en la Auditoría.`, aplicarRev35, { texto: 'Aplicar' });
         });
         document.getElementById('btn-corr-temprana').addEventListener('click', buscarEntradasTempranas);
@@ -12900,7 +12900,7 @@
             if (estado === 'aprobada' && !sinPreguntar) {
                 const deudas = await getDocs(query(collection(db, 'deudas_festivo'), where('saldo', '>', 0))).then(s => s.docs.map(datosDeDoc)).catch(e => { console.warn('No se pudieron leer las horas de festivos (¿reglas publicadas?)', e); return []; });
                 const deben = deudas.filter(d => ids.some(id => { const [c, f] = id.split('/'); return c === d.cedula && !esDominicalOFestivo(f) && getRangoSemana(f)[0] > d.lunes; }));
-                if (deben.length) { btn.disabled = false; return UI.showConfirm('Deben horas de un festivo', `${deben.map(d => `${d.nombre}: ${textoHorasCorto(d.saldo)} (${nombreFestivo(d.festivo)})`).join(' · ')}. Lo normal es completarlas antes, en Correcciones → Horas que se deben de festivos. ¿Aprobar de todos modos?`, () => decidirExtras(ids, estado, btn, true), { texto: 'Aprobar así' }); }
+                if (deben.length) { btn.disabled = false; return UI.showConfirm('Deben horas de las 35 h', `${deben.map(d => `${d.nombre}: ${textoHorasCorto(d.saldo)} (${nombreFestivo(d.festivo)})`).join(' · ')}. Lo normal es completarlas antes, en Correcciones → Horas que faltan para las 35 h. ¿Aprobar de todos modos?`, () => decidirExtras(ids, estado, btn, true), { texto: 'Aprobar así' }); }
             }
             try {
                 const quien = auth.currentUser?.email || 'admin';
@@ -14151,7 +14151,7 @@
                 const snap = await getDoc(doc(db, 'empleados', cedula, 'registros', fecha));
                 if (!snap.exists()) return UI.showAlert("No encontrado", "Este registro ya no existe (puede que lo hayan borrado).", "error");
                 const d = snap.data();
-                if (Number(d.horas_reponen_deuda) > 0) return UI.showAlert('Este día completó un festivo', `Pasó ${textoHorasCorto(Number(d.horas_reponen_deuda))} al festivo del ${nombreFestivo(d.repone_deuda_festivo)}. Para corregirlo, Admin toca primero "Deshacer" en Correcciones → Horas que se deben de festivos.`, 'info');
+                if (Number(d.horas_reponen_deuda) > 0) return UI.showAlert('Este día completó las 35 h de otra semana', `Pasó ${textoHorasCorto(Number(d.horas_reponen_deuda))} a las 35 h de la semana del festivo del ${nombreFestivo(d.repone_deuda_festivo)}. Para corregirlo, Admin toca primero "Deshacer" en Correcciones → Horas que faltan para las 35 h.`, 'info');
                 if (modoRevision && (d.estado !== 'requiere_revision_admin' || !puedeAprobarRevisionSupervisor(fecha) || String(cedula) === String(supPerfil?.cedula || ''))) return UI.showAlert("No se puede aprobar", "Este día ya no está por revisar, pasó de 45 días o es tu propio día. Para este, avísale a RRHH.", "error");
                 if (modoSupervisor && String(cedula) === String(supPerfil?.cedula || '')) return UI.showAlert("Es tu propio día", "Tus propios días los corrige y aprueba RRHH.", "error");
                 if (modoSupervisor && !modoRevision && (d.estado !== 'completado' || !puedeCorregirSupervisor(fecha))) return UI.showAlert("No se puede corregir", `Solo puedes corregir días ya cerrados de los últimos ${DIAS_CORRECCION_SUPERVISOR} días. Para este, avísale a SSTA.`, "error");
@@ -14404,7 +14404,7 @@
             UI.showConfirm("Eliminar Registro", `¿Estás seguro que deseas eliminar permanentemente el registro del ${fecha}? Esta acción no se puede deshacer.`, async () => {
                 try {
                     const previo = await getDoc(doc(db, 'empleados', cedula, 'registros', fecha));
-                    if (Number(previo.data()?.horas_reponen_deuda) > 0) return UI.showAlert('Este día completó un festivo', 'Primero toca "Deshacer" en Correcciones → Horas que se deben de festivos.', 'info');
+                    if (Number(previo.data()?.horas_reponen_deuda) > 0) return UI.showAlert('Este día completó las 35 h de otra semana', 'Primero toca "Deshacer" en Correcciones → Horas que faltan para las 35 h.', 'info');
                     await deleteDoc(doc(db, 'empleados', cedula, 'registros', fecha));
                     if (currentUserId === cedula) { await calculateMonthlyAccumulated(); await checkTodayState(); }
                     UI.showAlert("Eliminado", `El registro del ${fecha} ha sido eliminado.`, "success");
