@@ -1098,6 +1098,7 @@
                             <p class="text-xs text-slate-500">El supervisor da el visto bueno y tú apruebas. Solo al aprobar se marcan los días y se descuenta el saldo.</p></div>
                         <button id="btn-ad-salida-nueva" type="button" class="btn-touch bg-white border border-slate-300 text-slate-700 font-bold py-2 px-4 rounded-xl text-sm">Cargar una salida</button>
                     </div>
+                    <div id="ad-vac-formato"></div>
                     <div id="ad-salidas-lista"></div>
                 </section>
 
@@ -8231,6 +8232,21 @@
             for (let f = desde, n = 0; f <= hasta && n < 400; f = fechaSiguiente(f), n++) if (!esDominicalOFestivo(f)) out.push(f);
             return out;
         }
+        // Formato de 4 firmas: si no trae último día, son los primeros n días que se descuentan desde la fecha.
+        function primerosDiasVacaciones(desde, n) {
+            const out = [];
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(desde || '') || !(n > 0)) return out;
+            for (let f = desde, i = 0; out.length < n && i < 400; f = fechaSiguiente(f), i++) if (!esDominicalOFestivo(f)) out.push(f);
+            return out;
+        }
+        // Qué días marca un formato de vacaciones. regs: Map(fecha -> registro que ya existe). Los días que ya tienen otro
+        // registro no se tocan. cuadra = se puede hacer solo, sin preguntar: los días del formato son exactamente esos.
+        function planVacacionesFormato(p, id, regs, hasta) {
+            const n = Number(p.dias_vacaciones) || 0, fin = hasta || p.fecha_fin || '', fechas = fin ? diasDeVacaciones(p.fecha, fin) : primerosDiasVacaciones(p.fecha, Math.ceil(n));
+            const propio = (x) => !!x && x.permiso_id === id && !x.salida_id && !x.entrada && !(Number(x.horas_ordinarias) > 0);
+            const libres = fechas.filter(f => !regs.get(f) || propio(regs.get(f))), choca = fechas.filter(f => !libres.includes(f));
+            return { n, fechas, libres, choca, hasta: fechas[fechas.length - 1] || fin || p.fecha, sobra: propio(regs.get(p.fecha)) && !libres.includes(p.fecha), cuadra: n > 0 && libres.length === n && !choca.length };
+        }
         const diasTexto = (n) => `${String(n).replace('.', ',').replace('-', '−')} día${Math.abs(n) === 1 ? '' : 's'}`;
         const saldoVacacionesDe = (e) => e?.dias_vacaciones_disponibles != null ? Number(e.dias_vacaciones_disponibles) : 15;
         function rangoSalida(s) {
@@ -8554,6 +8570,81 @@
                 return `${s.nombre}: ${diasTexto(libres.length)} de vacaciones. Su saldo queda en ${diasTexto(saldo)}.${libres.length < fechas.length ? ' Los días libres ya pagados con otro día no se descontaron.' : ''}`;
             });
         }
+        // Vacaciones del formato de 4 firmas (dic-2026): quedan día por día, como las de "Voy a salir", con una salida aprobada del
+        // mismo id (así Admin las puede anular). El saldo se mueve UNA vez: si el formato ya lo había descontado, solo la diferencia.
+        async function marcarVacacionesFormato(id, hasta, automatico) {
+            const refP = doc(db, 'permisos', id), refS = doc(db, 'salidas', id), previo = (await getDoc(refP)).data(); if (!previo) throw new ErrorSalida('Ese formato ya no existe.');
+            const cedula = String(previo.trabajador_cedula || ''), obra = await obraDeTrabajador(cedula, previo.fecha) || await obraDeTrabajador(cedula), firma = firmaAdminSalida();
+            return runTransaction(db, async (tx) => {
+                const p = (await tx.get(refP)).data(), refE = doc(db, 'empleados', cedula), emp = await tx.get(refE), sal = await tx.get(refS);
+                if (!p || p.estado !== 'aprobado' || p.dias_marcados || sal.exists()) throw new ErrorSalida('Esas vacaciones ya quedaron marcadas.');
+                if (!emp.exists()) throw new ErrorSalida('Esa persona ya no está en Colaboradores.');
+                const fechas = [...new Set([p.fecha, ...planVacacionesFormato(p, id, new Map(), hasta).fechas])], regs = new Map();
+                for (const f of fechas) { const x = await tx.get(refRegistro(cedula, f)); if (x.exists()) regs.set(f, x.data()); }
+                const plan = planVacacionesFormato(p, id, regs, hasta);
+                if (automatico && !plan.cuadra) throw new ErrorSalida('Los días no cuadran: los revisa Admin.');
+                const ya = vacacionesYaDescontadas(p), saldo = Math.round((saldoVacacionesDe(emp.data()) + ya - plan.libres.length) * 100) / 100, en = new Date().toISOString();
+                // La nota del formato NO se copia: el supervisor lee estos días.
+                const s = { cedula, nombre: p.trabajador || '', obra, clase: 'vacaciones', desde: p.fecha, hasta: plan.hasta, dias: plan.libres.length, nota: '' };
+                if (plan.sobra) tx.delete(refRegistro(cedula, p.fecha));
+                plan.libres.forEach((f, i) => tx.set(refRegistro(cedula, f), registroDeSalida(s, id, f, 'Vacaciones', { dias_vacaciones_permiso: 1, salida_dia: i + 1, salida_total: plan.libres.length })));
+                tx.set(refS, { ...s, estado: 'aprobada', admin: firma, dias_descontados: plan.libres.length, origen: 'formato_permiso', creado_en: en, creado_por: 'admin' });
+                if (ya !== plan.libres.length) { tx.update(refE, { dias_vacaciones_disponibles: saldo }); tx.set(doc(db, 'empleados_publico', cedula), { dias_vacaciones_disponibles: saldo }, { merge: true }); }
+                tx.update(refP, { dias_marcados: true, nomina_sincronizada: true, ...(p.nomina_sincronizada ? {} : { nomina_sincronizada_en: en }) });
+                return { dias: plan.libres.length, saldo };
+            });
+        }
+        // Lo que el formato ya bajó del saldo. Con aprobado_en y sin nomina_sincronizada todavía no se ha descontado nada.
+        const vacacionesYaDescontadas = (p) => p.nomina_sincronizada || !p.aprobado_en ? Number(p.dias_vacaciones) || 0 : 0;
+        // Admin -> Salidas: vacaciones aprobadas por el formato que solo quedaron en el primer día (últimos 90 días).
+        let vacFormato = [];
+        async function cargarVacacionesFormato() {
+            const cont = document.getElementById('ad-vac-formato'), lim = new Date(getTodayStr() + 'T12:00:00'); lim.setDate(lim.getDate() - 90); const desde = lim.toLocaleDateString('en-CA');
+            try {
+                const lista = (await getDocs(query(collection(db, 'permisos'), where('tipo', '==', 'Vacaciones')))).docs.map(datosDeDoc).filter(p => p.estado === 'aprobado' && p.trabajador_cedula && !p.dias_marcados && (p.fecha || '') >= desde && Number(p.dias_vacaciones) > 0 && (p.nomina_sincronizada || !p.aprobado_en));
+                vacFormato = await Promise.all(lista.sort((a, b) => a.fecha.localeCompare(b.fecha)).map(p => planearVacFormato(p, '')));
+            } catch (e) { console.warn('No se pudieron leer las vacaciones de los formatos:', e?.code || e); return; }
+            pintarVacFormato(cont);
+        }
+        async function planearVacFormato(p, hasta) {
+            const fechas = planVacacionesFormato(p, p.id, new Map(), hasta).fechas, fin = fechas[fechas.length - 1] || p.fecha;
+            const regs = new Map((await getDocs(query(collection(db, 'empleados', String(p.trabajador_cedula), 'registros'), where('fecha', '>=', p.fecha), where('fecha', '<=', fin < p.fecha ? p.fecha : fin)))).docs.map(d => [d.id, d.data()]));
+            return { p, regs, hastaPedido: hasta, plan: planVacacionesFormato(p, p.id, regs, hasta) };
+        }
+        function pintarVacFormato(cont = document.getElementById('ad-vac-formato')) {
+            const queHay = (x) => x.salida_clase ? 'ya tiene una salida' : x.entrada ? `trabajó ${textoHorasCorto(horasTrabajadasRegistro(x))}` : x.tipo_permiso || 'ya tiene registro';
+            cont.innerHTML = !vacFormato.length ? '' : `<div class="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 mb-4"><p class="font-bold text-slate-800 text-sm">🏖️ Vacaciones del formato de 4 firmas por completar · ${vacFormato.length}</p>
+                <p class="text-[12px] text-slate-600 mb-3">Solo quedaron en el primer día. Al marcarlas salen día por día en Mi Tarjeta, el Consolidado y el supervisor. Revisa el último día antes de marcar.</p><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${vacFormato.map(({ p, plan, regs }, i) => {
+                const ya = Number(p.dias_vacaciones) || 0, dif = Math.round((plan.libres.length - ya) * 100) / 100;
+                return `<div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm"><p class="font-bold text-slate-800 text-sm">${escapeHtml(p.trabajador || '—')}</p>
+                    <p class="text-[12px] text-slate-600 mt-0.5">Desde el ${escapeHtml(diaCortoEs(p.fecha))} · el formato dice <b>${diasTexto(ya)}</b>${p.fecha_fin ? ` hasta el ${escapeHtml(diaCortoEs(p.fecha_fin))}` : ''}</p>
+                    <label class="block text-[11px] font-bold text-slate-600 mt-3">Último día de vacaciones<input type="date" class="vac-formato-hasta block w-full mt-1 bg-white border border-slate-300 rounded-lg p-2 text-sm font-normal text-slate-800" data-i="${i}" min="${escapeHtml(p.fecha)}" value="${escapeHtml(plan.hasta)}"></label>
+                    <p class="text-[12px] text-slate-700 mt-2">Se marcan <b>${diasTexto(plan.libres.length)}</b> (sin domingos ni festivos).</p>
+                    ${plan.choca.map(f => `<p class="text-[12px] text-amber-800">${escapeHtml(diaCortoEs(f))}: ${escapeHtml(queHay(regs.get(f)))}. No se toca ni se descuenta.</p>`).join('')}
+                    <p class="text-[12px] font-semibold ${dif ? 'text-rose-700' : 'text-emerald-700'} mt-1">${!dif ? `Ya se descontaron ${diasTexto(ya)}: el saldo no cambia.` : dif > 0 ? `Ya se descontaron ${diasTexto(ya)}: se descuenta${dif === 1 ? '' : 'n'} ${diasTexto(dif)} más.` : `Ya se descontaron ${diasTexto(ya)}: se le devuelve${dif === -1 ? '' : 'n'} ${diasTexto(-dif)} al saldo.`}</p>
+                    <button type="button" class="btn-vac-formato btn-touch w-full mt-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-xl text-sm" data-i="${i}">Marcar los días</button></div>`; }).join('')}</div></div>`;
+        }
+        document.getElementById('ad-vac-formato').addEventListener('change', async (e) => {
+            const x = e.target.closest('.vac-formato-hasta'); if (!x) return;
+            const i = Number(x.dataset.i), v = vacFormato[i]; if (!v) return;
+            if (!x.value || x.value < v.p.fecha) { pintarVacFormato(); return UI.showAlert('Revisa la fecha', 'El último día no puede ser antes del primero.', 'error'); }
+            try { const n = await planearVacFormato(v.p, x.value); if (vacFormato[i] === v) vacFormato[i] = n; } catch (err) { console.error(err); UI.showAlert('Error', 'No se pudieron leer esos días. Revisa tu conexión.', 'error'); }
+            pintarVacFormato();
+        });
+        document.getElementById('ad-vac-formato').addEventListener('click', (e) => {
+            const b = e.target.closest('.btn-vac-formato'), v = b && vacFormato[Number(b.dataset.i)]; if (!v) return;
+            const { p, plan } = v, dif = Math.round((plan.libres.length - (Number(p.dias_vacaciones) || 0)) * 100) / 100;
+            UI.showConfirm('Marcar las vacaciones', `${p.trabajador} · ${diaCortoEs(p.fecha)} al ${diaCortoEs(plan.hasta)} · ${diasTexto(plan.libres.length)}.\n\n${!dif ? 'Su saldo no cambia.' : dif > 0 ? `Se le descuentan ${diasTexto(dif)} más.` : `Se le devuelven ${diasTexto(-dif)} al saldo.`} Se puede deshacer con "Anular".`, async () => {
+                b.disabled = true;
+                try {
+                    const x = await marcarVacacionesFormato(p.id, plan.hasta, false);
+                    registrarAuditoria('Marcar vacaciones del formato (Admin)', `${p.trabajador} (CC ${p.trabajador_cedula}) · ${p.fecha} al ${plan.hasta}: ${x.dias} días · saldo ${x.saldo}`);
+                    renderGestionColaboradores(); UI.showAlert('Listo', `${p.trabajador}: ${diasTexto(x.dias)} de vacaciones marcados. Su saldo queda en ${diasTexto(x.saldo)}.`, 'success');
+                } catch (err) { console.error(err); UI.showAlert('No se pudo', err instanceof ErrorSalida ? err.message : 'No se guardó nada. Revisa tu conexión e inténtalo otra vez.', 'error'); }
+                await cargarVacacionesFormato();
+            }, { texto: 'Marcar los días' });
+        });
+        document.querySelector('.ad-item[data-sec="salidas"]')?.addEventListener('click', cargarVacacionesFormato);
         // Deshace una salida aprobada: quita los días, devuelve el saldo y deja el día trabajado otra vez por aprobar.
         async function anularSalidaAdmin(id) {
             await runTransaction(db, async (tx) => {
@@ -9155,7 +9246,7 @@
                 ${chips.length ? `<div class="flex flex-wrap gap-1 mt-1.5">${chips.join('')}</div>` : ''}${acc ? `<div class="flex flex-wrap gap-2 mt-2">${acc}</div>` : ''}</div>`;
         }
         const flechaSup = (id, t, a, off) => `<button type="button" id="${id}" aria-label="${a}" class="btn-touch px-3 py-2.5 font-bold text-slate-700 disabled:opacity-60" ${off ? 'disabled' : ''}>${t}</button>`;
-        const horasSemanaSup = (p) => `<b>${textoHorasCorto(p.est.ord).replace(' h', '')} de ${textoHorasCorto(p.est.meta)}</b> ${p.incap ? '· con incapacidad' : p.est.faltan <= 0.009 ? (p.est.otra > 0 ? `· completa con ${textoHorasCorto(p.est.otra)} de otra semana` : '· completa') : p.cerrada ? `· <b class="text-rose-700">le faltan ${textoHorasCorto(p.est.faltan)}</b>` : '· semana en curso'}`;
+        const horasSemanaSup = (p) => (p.todos || p.regs).some(r => r.salida_clase === 'vacaciones') ? '<b class="text-indigo-700">Semana con vacaciones</b>' : `<b>${textoHorasCorto(p.est.ord).replace(' h', '')} de ${textoHorasCorto(p.est.meta)}</b> ${p.incap ? '· con incapacidad' : p.est.faltan <= 0.009 ? (p.est.otra > 0 ? `· completa con ${textoHorasCorto(p.est.otra)} de otra semana` : '· completa') : p.cerrada ? `· <b class="text-rose-700">le faltan ${textoHorasCorto(p.est.faltan)}</b>` : '· semana en curso'}`;
         // Días de una persona en una semana (si se pide un mes, solo los de ese mes), del más nuevo al más viejo.
         function htmlDiasSemanaSup(p, lunes, mes) {
             const hoy = getTodayStr(), permisosDia = permisosDiaSup(p.cedula, lunes, p.todos), porFecha = new Map(p.regs.map(r => [r.fecha || r.id, r])), otros = new Set(p.todos.map(r => r.fecha || r.id)), pasan = new Map(plan35Sup(p).dias.map(d => [d.r.ref.path, d.h])), deuda = new Map(planDeudaSup(p.cedula, p.regs.filter(r => !supNoUsar.has(r.ref.path)), pasan).dias.map(d => [d.r.ref.path, d.h])); let h = '';
@@ -16311,6 +16402,13 @@
         document.getElementById('permiso-tipo').addEventListener('change', toggleCampoVacaciones);
         document.getElementById('permiso-trabajador').addEventListener('change', actualizarInfoSaldoVacaciones);
         document.getElementById('permiso-dias-vacaciones').addEventListener('input', updateCrearSolicitudState);
+        // Vacaciones: con la fecha y el último día, los días se cuentan solos (de lunes a sábado, sin festivos).
+        function contarDiasVacacionesFormato() {
+            if (document.getElementById('permiso-tipo').value !== 'Vacaciones') return;
+            const n = diasDeVacaciones(document.getElementById('permiso-fecha').value, document.getElementById('permiso-fecha-fin').value).length;
+            if (n) { document.getElementById('permiso-dias-vacaciones').value = n; updateCrearSolicitudState(); }
+        }
+        ['permiso-fecha', 'permiso-fecha-fin', 'permiso-tipo'].forEach(i => document.getElementById(i).addEventListener('change', contarDiasVacacionesFormato));
 
         function nombresFirmantesCompletos() {
             return SIGNANTES.every(s =>
@@ -17911,6 +18009,8 @@
                         return UI.showAlert("Solo Admin", "Para eliminar una solicitud inicia sesión como Admin.", "error");
                     }
                     try {
+                        const sal = await getDoc(doc(db, 'salidas', permisoId));
+                        if (sal.exists() && sal.data().estado === 'aprobada') return UI.showAlert('Primero anula los días', 'Estas vacaciones ya están marcadas en su tarjeta. Ve a Admin → Salidas y toca "Anular": se quitan los días y se le devuelve el saldo. Después puedes eliminar el formato.', 'error');
                         await deleteDoc(doc(db, 'permisos', permisoId));
                         permisosCache = permisosCache.filter(p => p.id !== permisoId);
                         renderHistorialPermisos();
@@ -18147,6 +18247,15 @@
         // termina sola la próxima vez que entra un Admin (procesarPermisosAprobadosPendientes). El descuento y la marca van
         // en una transacción: aunque dos Admin entren a la vez, el saldo se descuenta una sola vez.
         async function aplicarPermisoAprobado(permisoId, data) {
+            // Vacaciones: quedan día por día. Si los días no cuadran con las fechas o ya hay algo registrado, sigue el camino de
+            // siempre (primer día y saldo) y Admin las completa en Salidas.
+            if (data.tipo === 'Vacaciones' && data.trabajador_cedula && !data.nomina_sincronizada) {
+                try { const v = await marcarVacacionesFormato(permisoId, '', true); registrarAuditoria('Vacaciones del formato marcadas', `${data.trabajador || ''} (CC ${data.trabajador_cedula}) · desde ${data.fecha}: ${v.dias} días`); return true; }
+                catch (e) {
+                    if (!(e instanceof ErrorSalida)) throw e;
+                    const p = (await getDoc(doc(db, 'permisos', permisoId))).data(); if (p?.dias_marcados) return true;
+                }
+            }
             if (!(await sincronizarPermisoConNomina(data, permisoId))) return false;
             const refPermiso = doc(db, 'permisos', permisoId);
             const descontar = data.tipo === 'Vacaciones' && data.trabajador_cedula && Number(data.dias_vacaciones) > 0;
