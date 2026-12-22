@@ -46,7 +46,9 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
   lo que falte al cerrar esa semana (máx. lo que el horario no alcanza: 1,5 h, o 1 h si el festivo es viernes) se guarda en
   `deudas_festivo` cuando Admin toca "Guardar lo que deben", y se completa con las próximas extras de días normales
   (`horas_reponen_deuda` + `repone_deuda_festivo` en el día), el festivo más viejo primero (`planDeudaFestivo`). No cuenta
-  para la meta de la semana en que se trabaja. Admin puede completar, deshacer o "No cobrar" en Correcciones → "Horas que
+  para la meta de la semana en que se trabaja. Solo Admin puede usar también
+  las extras por aprobar de la semana justo anterior (p. ej. el viernes 4-dic para la del 7 al 13), por persona o a todos
+  ("Buscar extras para completar a todos"). Admin puede completar, deshacer o "No cobrar" en Correcciones → "Horas que
   faltan para las 35 h". El colaborador ve "Debes…" / "✔ Completaste…". Deber horas NO quita el domingo: ese descuento es solo por
   ausencia injustificada (día + domingo), y el día faltado no se suma a lo que se debe.
 - **Permiso pagado** (los de ley y los que Admin marque como pagados) cuenta para la meta semanal.
