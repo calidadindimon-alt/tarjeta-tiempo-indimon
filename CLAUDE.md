@@ -51,7 +51,14 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
   ("Buscar extras para completar a todos"). Admin puede completar, deshacer o "No cobrar" en Correcciones → "Horas que
   faltan para las 35 h". El colaborador ve "Debes…" / "✔ Completaste…". Deber horas NO quita el domingo: ese descuento es solo por
   ausencia injustificada (día + domingo), y el día faltado no se suma a lo que se debe.
-- **Permiso pagado** (los de ley y los que Admin marque como pagados) cuenta para la meta semanal.
+- **Permisos** (22-dic-2026, todas las semanas, de 42 h y de 35 h): Admin define cómo se maneja (`permiso_manejo`; función
+  `manejoPermiso`): **se paga** (los de ley, por defecto), **se descuenta** del salario o **lo repone** con tiempo. Los tres
+  cuentan para la meta de la semana (`horasPermisoCubiertas`), así que las extras de esos días siguen siendo extra. "Se
+  descuenta" quita el pago de esas horas, no el domingo. "Lo repone" deja una deuda en `deudas_festivo` (`tipo: 'permiso'`)
+  que se completa con sus próximas extras de días normales. Un permiso sin definir no cuenta.
+  Las horas van sin el almuerzo y nunca pasan del horario del día (día completo = 8,5 h L–J, 8 h viernes).
+  Admin lo cambia con el lápiz del día o en Correcciones → "Permisos del mes" (corrige los viejos de 9,5 h). El día que solo
+  tiene permiso se guarda sin obra: el supervisor lo ve por la copia `permisos_supervisores`, nunca por el registro (tiene la nota).
 - **Dominical/festivo**: recargo 90 % entre jul-2026 y jun-2027 (Ley 2466); ver `recargoDominicalFestivoPorFecha`.
 - **Domingo todo extra (desde 2026-11-01)**: el domingo no completa la meta semanal; todo lo trabajado es extra
   dominical. Si faltan horas para la meta (p. ej. 35 h), se reponen entre semana, normalmente el viernes hasta las 17:00.

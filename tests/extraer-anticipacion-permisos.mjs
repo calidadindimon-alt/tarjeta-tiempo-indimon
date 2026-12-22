@@ -18,7 +18,9 @@ export function extraerAnticipacionPermisos(fuente) {
     bloqueBalanceado(fuente, 'function clasificarPermiso(tipo, extra) {'),
     bloqueBalanceado(fuente, 'function validarDiasPermiso(tipo, dias) {'),
     bloqueBalanceado(fuente, 'function textoRemuneracionPermiso(p) {'),
-    bloqueBalanceado(fuente, 'function validarHorarioPermiso(tipo, salida, entrada) {'),
+    "const HORARIO = { 1: 8.5, 2: 8.5, 3: 8.5, 4: 8.5, 5: 8 }; const getJornadaObra = () => null; const horasActividadEmpresa = (o, f) => HORARIO[new Date(f + 'T12:00:00').getDay()] || 0;",
+    hastaPuntoYComa(fuente, 'const HORA_ALMUERZO_POR_DEFECTO ='),
+    bloqueBalanceado(fuente, 'function validarHorarioPermiso('),
     bloqueBalanceado(fuente, 'function validarAnticipacionPermiso(datos) {'),
   ];
   return [

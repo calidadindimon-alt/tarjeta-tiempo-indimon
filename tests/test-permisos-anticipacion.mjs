@@ -101,6 +101,12 @@ caso('12. Las horas se calculan solas con la salida y el regreso', () => {
 
 caso('13. Vacaciones no usa horario', () => {
   assertEqual(validarHorarioPermiso('Vacaciones', '', '').ok, true, 'vacaciones sin horas');
+  const L = { fecha: '2026-12-07' }, V = { fecha: '2026-12-11' };
+  assertEqual(validarHorarioPermiso(TIPO, '07:30', '17:00', L).horas, 8.5, 'día completo de lunes: 8,5 h, sin el almuerzo');
+  assertEqual(validarHorarioPermiso(TIPO, '07:30', '17:00', V).horas, 8, 'día completo de viernes: máximo 8 h');
+  assertEqual(validarHorarioPermiso(TIPO, '10:00', '15:00', L).horas, 4, 'pasa por el almuerzo: 4 h');
+  assertEqual(validarHorarioPermiso(TIPO, '14:00', '16:00', L).horas, 2, 'por la tarde: no se resta nada');
+  assertEqual(validarHorarioPermiso(TIPO, '12:00', '13:00', L).ok, false, 'solo la hora de almuerzo');
 });
 
 const fallidos = results.filter(r => !r.ok);

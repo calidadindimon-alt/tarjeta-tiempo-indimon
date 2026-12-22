@@ -22,6 +22,8 @@ const piezas = [
   bloqueBalanceado(fuente, 'function permisoEsDeLey('),
   bloqueBalanceado(fuente, 'function permisoDelDiaSePuedePagar('),
   bloqueBalanceado(fuente, 'function horasPermisoPagadoDia('),
+  bloqueBalanceado(fuente, 'function manejoPermiso('),
+  bloqueBalanceado(fuente, 'function horasPermisoCubiertas('),
   bloqueBalanceado(fuente, 'function horasPermisoParaMeta('),
   bloqueBalanceado(fuente, 'function horasParaMetaSemana('),
   hastaPuntoYComa(fuente, 'const FECHA_INICIO_APROBACION_EXTRAS'),
