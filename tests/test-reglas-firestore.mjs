@@ -313,6 +313,37 @@ await caso(S, 'NO corrige un día por revisar aunque no cambie el estado', NO, (
 await caso(S, 'NO corrige un día de hace 35 días', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE35}`), corr()));
 await caso(S, 'NO inventa una hora de terminación al corregir', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE20}`), corr('sup1', { salida_trabajo_hasta: '18:00' })));
 await caso(S, 'sí corrige un día de hace 20 días y quita la hora de terminación', SI, () => updateDoc(doc(sup, `empleados/111/registros/${HACE20}`), corr('sup1', { salida_trabajo_hasta: null })));
+await caso(S, 'sí corrige diciendo que lo citó a esa hora', SI, () => updateDoc(doc(sup, `empleados/111/registros/${HACE20}`), corr('sup1', { entrada_temprana_autorizada: true, entrada_temprana_citada: '07:00' })));
+await caso(S, 'NO guarda una citación que no es una hora', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE20}`), corr('sup1', { entrada_temprana_citada: 'siempre' })));
+await env.withSecurityRulesDisabled(async (ctx) => { const db = ctx.firestore(); for (const f of ['2026-12-11', '2026-12-13']) await setDoc(doc(db, `empleados/111/registros/${f}`), { fecha: f, obra: 'BODEGA', estado: 'completado', entrada: '07:30', salida: '17:00', ...CERO, horas_ordinarias: 8, horas_extras_diurnas: 0.5, extras_estado: 'por_aprobar' }); });
+const pasa35 = { horas_ordinarias: 8.5, horas_extras_diurnas: 0, horas_reponen_meta: 0.5, extras_supervisor: { estado: 'aprobada', uid: 'sup1', horas: 0 } };
+await caso(S, 'sí pasa la media hora del viernes a las 35 h', SI, () => updateDoc(doc(sup, 'empleados/111/registros/2026-12-11'), pasa35));
+await caso(S, 'NO pasa horas del domingo a las 35 h', NO, () => updateDoc(doc(sup, 'empleados/111/registros/2026-12-13'), pasa35));
+// Horas que se deben de un festivo (deudas_festivo).
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore(), dd = (cedula, obras) => ({ cedula, nombre: 'X', obra: obras[0], obras, festivo: '2026-12-08', lunes: '2026-12-07', debe: 1.5, saldo: 1.5, pagos: {}, estado: 'activa', v: 1 });
+  await setDoc(doc(db, 'deudas_festivo/111_2026-12-08'), dd('111', ['BODEGA'])); await setDoc(doc(db, 'deudas_festivo/222_2026-12-08'), dd('222', ['PLANTA NORTE'])); await setDoc(doc(db, 'deudas_festivo/5050_2026-12-08'), dd('5050', ['BODEGA']));
+  for (const f of ['2026-12-18', '2026-12-20', '2026-12-21']) await setDoc(doc(db, reg('111', f)), { fecha: f, cedula: '111', obra: 'BODEGA', estado: 'completado', entrada: '07:30', salida: '17:00', ...CERO, horas_ordinarias: 8, horas_extras_diurnas: 0.5, extras_estado: 'por_aprobar', es_dominical_festivo: f === '2026-12-20' });
+});
+const deu = (id) => doc(sup, `deudas_festivo/${id}_2026-12-08`), pagoD = (extra = {}) => ({ saldo: 1, pagos: { '2026-12-18': 0.5 }, obras: ['BODEGA'], v: 2, actualizado: { uid: 'sup1', nombre: 'S', en: 'x' }, ...extra });
+const diaD = (extra = {}) => ({ horas_ordinarias: 8.5, horas_extras_diurnas: 0, horas_reponen_deuda: 0.5, repone_deuda_festivo: '2026-12-08', extras_supervisor: vbR, ...extra });
+await caso(C, 've lo que debe de un festivo', SI, () => getDocs(query(collection(ana, 'deudas_festivo'), where('cedula', '==', '111'))));
+await caso(C, 'NO ve lo que debe otra persona', NO, () => getDoc(doc(ana, 'deudas_festivo/222_2026-12-08')));
+await caso(C, 'NO se borra ni se baja lo que debe', NO, () => updateDoc(doc(ana, 'deudas_festivo/111_2026-12-08'), { saldo: 0 }));
+await caso(C, 'NO se pone horas de festivo en su día', NO, () => updateDoc(doc(ana, reg('111', '2026-12-18')), { horas_reponen_deuda: 0.5 }));
+await caso(S, 've lo que debe la gente de sus obras', SI, () => getDocs(query(collection(sup, 'deudas_festivo'), where('obras', 'array-contains-any', ['BODEGA']))));
+await caso(S, 'NO ve lo de otra obra', NO, () => getDoc(deu('222')));
+await caso(S, 'NO crea una deuda', NO, () => setDoc(doc(sup, 'deudas_festivo/111_2027-01-01'), { cedula: '111', saldo: 1 }));
+await caso(S, 'NO perdona lo que debe (sin anotar un día)', NO, () => updateDoc(deu('111'), pagoD({ saldo: 0, pagos: {}, obras: [] })));
+await caso(S, 'NO sube lo que debe', NO, () => updateDoc(deu('111'), pagoD({ saldo: 3 })));
+await caso(S, 'NO baja lo de sí mismo', NO, () => updateDoc(deu('5050'), pagoD()));
+await caso(S, 'NO firma con otro nombre', NO, () => updateDoc(deu('111'), pagoD({ actualizado: { uid: 'otro' } })));
+await caso(S, 'sí pasa la media hora de un viernes normal y baja la deuda en el mismo lote', SI, () => { const b = writeBatch(sup); b.update(doc(sup, reg('111', '2026-12-18')), diaD()); b.update(deu('111'), pagoD()); return b.commit(); });
+await caso(S, 'NO guarda dos veces a partir del mismo saldo viejo (v)', NO, () => updateDoc(deu('111'), pagoD({ saldo: 0.5, pagos: { '2026-12-18': 0.5, '2026-12-21': 0.5 } })));
+await caso(S, 'NO quita un día ya anotado', NO, () => updateDoc(deu('111'), pagoD({ saldo: 0.5, v: 3, pagos: { '2026-12-21': 1 } })));
+await caso(S, 'NO usa el domingo para completar un festivo', NO, () => updateDoc(doc(sup, reg('111', '2026-12-20')), diaD()));
+await caso(S, 'NO pasa horas sin decir de qué festivo', NO, () => updateDoc(doc(sup, reg('111', '2026-12-21')), diaD({ repone_deuda_festivo: null })));
+await caso(S, 'NO corrige el horario de un día que ya completó un festivo', NO, () => updateDoc(doc(sup, reg('111', '2026-12-18')), corr()));
 await caso(S, 'NO corrige un día de otra obra', NO, () => updateDoc(doc(sup, `empleados/222/registros/${HACE3}`), corr()));
 await caso(S, 'NO firma la corrección con el nombre de otro', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE3}`), corr('otro')));
 await caso(S, 'NO pone más horas que las del turno', NO, () => updateDoc(doc(sup, `empleados/111/registros/${HACE3}`), corr('sup1', { horas_ordinarias: 14 })));

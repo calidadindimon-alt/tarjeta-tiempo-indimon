@@ -184,10 +184,16 @@ service cloud.firestore {
         ? sinCambio('entrada_temprana_autorizada') && sinCambio('permiso_id') && sinCambio('dias_vacaciones_permiso') &&
           sinCambio('revision_aprobada_por') && sinCambio('revision_aprobada_en') && sinCambio('extras_supervisor') &&
           sinCambio('corregido_supervisor') && sinCambio('permiso_remunerado') && sinCambio('revision_aprobada_por_supervisor') &&
-          sinCambio('entrada_temprana_decision')
+          sinCambio('entrada_temprana_decision') && sinCambio('horas_reponen_deuda')
         : !request.resource.data.diff(resource.data).affectedKeys().hasAny(['entrada_temprana_autorizada', 'permiso_id',
             'dias_vacaciones_permiso', 'revision_aprobada_por', 'revision_aprobada_en', 'extras_supervisor',
-            'corregido_supervisor', 'permiso_remunerado', 'revision_aprobada_por_supervisor', 'entrada_temprana_decision']);
+            'corregido_supervisor', 'permiso_remunerado', 'revision_aprobada_por_supervisor', 'entrada_temprana_decision',
+            'horas_reponen_meta', 'horas_reponen_deuda', 'repone_deuda_festivo']);
+    }
+    // Al corregir o aprobar un día, el supervisor puede decir "lo citaron a esta hora" (se cuenta desde ahí) o quitarlo.
+    function citacionSupervisorValida(n) {
+      return (sinCambio('entrada_temprana_autorizada') || n.get('entrada_temprana_autorizada', null) in [true, false]) &&
+             (sinCambio('entrada_temprana_citada') || horaValida(n.get('entrada_temprana_citada', null)));
     }
     // SUPERVISOR CORRIGE EL HORARIO (dic-2026): en un día YA CERRADO de su obra y de los últimos 30 días, cambia solo la
     // entrada, la salida y el almuerzo, más las horas que la app recalcula con eso. No cambia la obra, ni el estado (un
@@ -198,8 +204,10 @@ service cloud.firestore {
         resource.data.get('estado', null) == 'completado' && n.get('estado', null) == 'completado' &&
         n.diff(resource.data).affectedKeys().hasOnly(['entrada', 'salida', 'almuerzo_inicio', 'almuerzo_fin', 'almuerzo_omitido',
           'horas_ordinarias', 'horas_extras_diurnas', 'horas_extras_nocturnas', 'horas_recargo_nocturno', 'es_dominical_festivo',
-          'horas_dominicales', 'minutos_tarde', 'horas_descuento_tardanza', 'horas_permiso_turno', 'extras_estado', 'corregido_supervisor', 'salida_trabajo_hasta']) &&
+          'horas_dominicales', 'minutos_tarde', 'horas_descuento_tardanza', 'horas_permiso_turno', 'extras_estado', 'corregido_supervisor', 'salida_trabajo_hasta',
+          'entrada_temprana_autorizada', 'entrada_temprana_citada']) &&
         (sinCambio('salida_trabajo_hasta') || n.get('salida_trabajo_hasta', null) == null) &&
+        citacionSupervisorValida(n) &&
         n.get('corregido_supervisor', {}).get('uid', null) == request.auth.uid &&
         (sinCambio('extras_estado') || n.get('extras_estado', null) == 'por_aprobar') &&
         horasDiaCoherentes() && horasDentroDelTurno(n) && dominicalesCoherentes(n, fecha) &&
@@ -216,8 +224,10 @@ service cloud.firestore {
         n.diff(resource.data).affectedKeys().hasOnly(['entrada', 'salida', 'almuerzo_inicio', 'almuerzo_fin', 'almuerzo_omitido',
           'horas_ordinarias', 'horas_extras_diurnas', 'horas_extras_nocturnas', 'horas_recargo_nocturno', 'es_dominical_festivo',
           'horas_dominicales', 'minutos_tarde', 'horas_descuento_tardanza', 'horas_permiso_turno', 'extras_estado', 'nota_revision',
-          'estado', 'revision_aprobada_por_supervisor', 'revision_aprobada_en', 'salida_trabajo_hasta']) &&
+          'estado', 'revision_aprobada_por_supervisor', 'revision_aprobada_en', 'salida_trabajo_hasta',
+          'entrada_temprana_autorizada', 'entrada_temprana_citada']) &&
         (sinCambio('salida_trabajo_hasta') || n.get('salida_trabajo_hasta', null) == null) &&
+        citacionSupervisorValida(n) &&
         n.get('revision_aprobada_por_supervisor', {}).get('uid', null) == request.auth.uid &&
         (sinCambio('extras_estado') || n.get('extras_estado', null) == 'por_aprobar') &&
         horasDiaCoherentes() && horasDentroDelTurno(n) && dominicalesCoherentes(n, fecha) &&
@@ -226,15 +236,20 @@ service cloud.firestore {
     // REPOSICIÓN DE LAS 35 h (dic-2026, desde el 01-dic): en una semana con festivo, el supervisor, al dar su visto bueno,
     // pasa horas extra DIURNAS de un día cerrado a ordinarias para completar las 35 h. Solo cambian ordinarias, extras
     // diurnas, horas_reponen_meta y su visto bueno: lo que suben las ordinarias es exactamente lo que bajan las extras
-    // diurnas y lo que sube horas_reponen_meta (el total del día no cambia), máx. 9 h ordinarias. La app calcula cuánto
+    // diurnas y lo que suben horas_reponen_meta y horas_reponen_deuda (lo que completa un festivo de OTRA semana, ver
+    // deudas_festivo; cada día completa uno solo). Domingos y festivos no se tocan (el total del día no cambia), máx. 9 h ordinarias. La app calcula cuánto
     // le falta a la semana; RRHH sigue aprobando las extras que queden.
     function reposicionMetaSupervisorValida(fecha) {
       let n = request.resource.data;
       let o = resource.data;
-      let delta = n.get('horas_reponen_meta', 0) - o.get('horas_reponen_meta', 0);
-      return fechaValida(fecha) && fecha >= '2026-12-01' &&
+      let dMeta = n.get('horas_reponen_meta', 0) - o.get('horas_reponen_meta', 0);
+      let dDeuda = n.get('horas_reponen_deuda', 0) - o.get('horas_reponen_deuda', 0);
+      let delta = dMeta + dDeuda;
+      return fechaValida(fecha) && fecha >= '2026-12-01' && timestamp.date(int(fecha.split('-')[0]), int(fecha.split('-')[1]), int(fecha.split('-')[2])).dayOfWeek() != 7 &&
         o.get('estado', null) == 'completado' && n.get('estado', null) == 'completado' &&
-        n.diff(o).affectedKeys().hasOnly(['horas_ordinarias', 'horas_extras_diurnas', 'horas_reponen_meta', 'extras_supervisor']) &&
+        n.diff(o).affectedKeys().hasOnly(['horas_ordinarias', 'horas_extras_diurnas', 'horas_reponen_meta', 'horas_reponen_deuda', 'repone_deuda_festivo', 'extras_supervisor']) &&
+        o.get('es_dominical_festivo', false) != true && dMeta >= 0 && dDeuda >= 0 &&
+        (dDeuda == 0 ? sinCambio('repone_deuda_festivo') : (o.get('horas_reponen_deuda', 0) == 0 && fechaValida(n.get('repone_deuda_festivo', '')) && n.repone_deuda_festivo < fecha)) &&
         n.get('extras_supervisor', {}).get('uid', null) == request.auth.uid && n.get('extras_supervisor', {}).get('estado', null) == 'aprobada' &&
         n.get('horas_reponen_meta', 0) is number && n.get('horas_ordinarias', 0) is number && n.get('horas_extras_diurnas', 0) is number &&
         delta > 0 && delta <= o.get('horas_extras_diurnas', 0) + 0.001 && n.get('horas_reponen_meta', 0) <= 9 &&
@@ -278,6 +293,16 @@ service cloud.firestore {
         n.get('horas_extras_diurnas', 0) == 0 && n.get('horas_extras_nocturnas', 0) == 0 && n.get('horas_recargo_nocturno', 0) == 0 &&
         n.get('horas_dominicales', 0) == 0 && n.get('es_dominical_festivo', false) == false && n.get('minutos_tarde', 0) == 0 &&
         n.get('actividad_empresa', {}).get('uid', null) == request.auth.uid && n.get('actividad_empresa', {}).get('motivo', null) is string;
+    }
+    // Qué está haciendo el supervisor según el campo que firma, para revisar SOLO esa regla (antes se probaban todas en fila y
+    // una corrección completa pasaba el tope de 1000 expresiones de Firestore). Cada regla exige su propia firma (uid).
+    function cambioSupervisorValido(fecha) {
+      let k = request.resource.data.diff(resource.data).affectedKeys();
+      return 'revision_aprobada_por_supervisor' in k ? revisionSupervisorValida(fecha)
+        : 'entrada_temprana_decision' in k ? entradaTempranaSupervisorValida(fecha)
+        : ('horas_reponen_meta' in k || 'horas_reponen_deuda' in k) ? reposicionMetaSupervisorValida(fecha)
+        // Un día que ya completó un festivo no lo corrige el supervisor: Admin lo deshace primero.
+        : resource.data.get('horas_reponen_deuda', 0) == 0 && correccionSupervisorValida(fecha);
     }
     // Si el supervisor también marca tarjeta (la cédula de su ficha de supervisor), sus PROPIOS días no los aprueba (por
     // revisar) ni les corrige el horario: eso lo hace Admin/RRHH (dic-2026). El visto bueno de sus extras sí lo da.
@@ -576,11 +601,7 @@ service cloud.firestore {
            request.resource.data.extras_supervisor.uid == request.auth.uid &&
            request.resource.data.extras_supervisor.estado in ['aprobada', 'no_autorizada']) ||
           // Supervisor de esa obra: con su visto bueno, pasa extras diurnas a ordinarias para completar las 35 h (semana con festivo).
-          (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) && reposicionMetaSupervisorValida(fecha)) ||
-          // Supervisor de esa obra: decide la entrada temprana que pidió el colaborador (ver entradaTempranaSupervisorValida).
-          (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) && entradaTempranaSupervisorValida(fecha)) ||
-          // Supervisor de esa obra: corrige el horario de un día cerrado reciente (ver correccionSupervisorValida).
-          (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) && (correccionSupervisorValida(fecha) || revisionSupervisorValida(fecha))) ||
+          (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) && cambioSupervisorValido(fecha)) ||
           // "Entendido" en la decisión de RRHH sobre un permiso: solo ese campo, en cualquier día.
           (esColaboradorActivoAutenticado(cedula) &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['decisiones_vistas'])) ||
@@ -821,6 +842,27 @@ service cloud.firestore {
          request.resource.data.supervisor.uid == request.auth.uid &&
          esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(resource.data.cedula));
       allow delete: if esAdmin();
+    }
+
+    // HORAS QUE SE DEBEN DE UN FESTIVO (dic-2026): lo que a cada uno le faltó para las 35 h de esa semana. Admin la crea, la
+    // corrige o la perdona. La persona solo ve la suya. El supervisor ve las de gente de sus obras mientras quede saldo (al
+    // completarse, "obras" queda vacío) y solo puede BAJAR el saldo anotando días nuevos, nunca lo de sí mismo. "v" sube de uno
+    // en uno: si dos guardan a la vez, el segundo se rechaza. Solo tiene horas (ni sueldos ni datos de salud).
+    match /deudas_festivo/{id} {
+      allow read: if esAdmin() || esDuenoDe(resource.data.cedula) ||
+        (supervisorActivo() && resource.data.obras.hasAny(get(/databases/$(database)/documents/supervisores/$(request.auth.uid)).data.get('obras', [])));
+      allow create, delete: if esAdmin();
+      allow update: if esAdmin() || (supervisorActivo() && pagoDeudaValido());
+    }
+    function pagoDeudaValido() {
+      let n = request.resource.data;
+      let o = resource.data;
+      let dias = n.pagos.diff(o.pagos);
+      return o.obras.hasAny(get(/databases/$(database)/documents/supervisores/$(request.auth.uid)).data.get('obras', [])) &&
+        noEsSuPropioDia(o.cedula) && n.diff(o).affectedKeys().hasOnly(['saldo', 'pagos', 'obras', 'v', 'actualizado']) &&
+        n.v == o.v + 1 && n.saldo is number && n.saldo >= 0 && n.saldo < o.saldo &&
+        dias.affectedKeys().size() > 0 && dias.affectedKeys() == dias.addedKeys() &&
+        (n.obras == o.obras || (n.saldo < 0.01 && n.obras == [])) && n.actualizado.uid == request.auth.uid;
     }
 
     match /incapacidades/{id} {

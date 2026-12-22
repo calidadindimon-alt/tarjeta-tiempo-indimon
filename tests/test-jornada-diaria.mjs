@@ -312,6 +312,14 @@ caso('D4. Festivo entre semana (martes 8-dic) -> no cambia: ordinarias hasta el 
   reg: { fecha: '2026-12-08', entrada: '07:00', salida: '12:00' },
 }, { ord: 5, extD: 0, extN: 0, recNoct: 0, dominical: true, horas_dominicales: 5, minutosTarde: 0, horasDescontadasTardanza: 0 });
 
+// 35 h (dic-2026): el sábado respeta lo que el visto bueno pasó a completar la meta; el domingo nunca.
+caso('E1. Sábado 12-dic con 2 h que completaron las 35 -> 2 ord y 3 extra', {
+  reg: { fecha: '2026-12-12', entrada: '07:30', salida: '12:30', horas_reponen_meta: 2 }, tope: 35,
+}, { ord: 2, extD: 3, extN: 0, recNoct: 0, dominical: false, horas_dominicales: 0, minutosTarde: 0, horasDescontadasTardanza: 0 });
+caso('E2. Domingo 13-dic con horas_reponen_meta -> no se toca: todo extra', {
+  reg: { fecha: '2026-12-13', entrada: '07:30', salida: '12:30', horas_reponen_meta: 2 }, tope: 35,
+}, { ord: 0, extD: 5, extN: 0, recNoct: 0, dominical: true, horas_dominicales: 5, minutosTarde: 0, horasDescontadasTardanza: 0 });
+
 console.log('\n========== RESUMEN ==========');
 // Hora de entrada del día (nov-2026): el horario de la obra rige TODOS los días (también sábado, domingo y festivo), salvo
 // que el supervisor fije para ese día otra hora de entrada (horarios_dia): ahí se paga desde esa hora y la tardanza se mide
@@ -366,6 +374,15 @@ caso('62c. Repuestas 1 h pero solo le faltaban 0,5 h a la semana (tope 8,5) -> 8
 caso('63. Semana del festivo pero ya completó las 35 h (tope 8) -> lo de después del horario sí es extra', {
   catalogos: CORRUGADOS, reg: { fecha: '2026-12-11', obra: 'CORR', entrada: '07:30', salida: '17:00' }, tope: 8,
 }, { ord: 8, extD: 0.5, extN: 0, ...tz });
+caso('63b. Viernes normal 18-dic que completa 0,5 h de un festivo anterior -> 8,5 ordinarias (aunque pase de 42)', {
+  catalogos: CORRUGADOS, reg: { fecha: '2026-12-18', obra: 'CORR', entrada: '07:30', salida: '17:00', horas_reponen_deuda: 0.5 }, tope: 8,
+}, { ord: 8.5, extD: 0, extN: 0, ...tz });
+caso('63c. Sábado que completa 1 h de un festivo anterior -> 1 ordinaria, lo demás extra', {
+  catalogos: CORRUGADOS, reg: { fecha: '2026-12-19', obra: 'OTRA', entrada: '07:30', salida: '12:30', horas_reponen_deuda: 1 }, tope: 0,
+}, { ord: 1, extD: 4, extN: 0, ...tz });
+caso('63d. Domingo con horas_reponen_deuda -> no se toca: todo extra dominical', {
+  catalogos: CORRUGADOS, reg: { fecha: '2026-12-20', obra: 'CORR', entrada: '07:30', salida: '12:30', horas_reponen_deuda: 1 }, tope: 0,
+}, { ord: 0, extD: 5, extN: 0, recNoct: 0, dominical: true, horas_dominicales: 5, minutosTarde: 0, horasDescontadasTardanza: 0 });
 caso('64. Semana normal (viernes 4-dic, sin festivo) -> sigue igual: 0,5 extra', {
   catalogos: CORRUGADOS, reg: { fecha: '2026-12-04', obra: 'CORR', entrada: '07:30', salida: '17:00' }, tope: 42 - 34,
 }, { ord: 8, extD: 0.5, extN: 0, ...tz });

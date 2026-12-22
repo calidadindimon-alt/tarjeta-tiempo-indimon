@@ -29,7 +29,7 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
   autorizada se cuenta desde la hora de citación, nunca antes de lo marcado (`entrada_temprana_citada` en el lote de
   Admin). Marcar 7:21 en una obra de 7:30 no pregunta: entra a las 7:30. El
   supervisor lo aprueba en Extras (`entrada_temprana_decision`) y el día se recalcula; las extras nuevas quedan
-  por aprobar. Admin también puede autorizar en lote en Correcciones → "Entradas antes de la hora oficial".
+  por aprobar. Al corregir un día también se marca "Lo citaron a las…". Admin también puede autorizar en lote en Correcciones → "Entradas antes de la hora oficial".
 - **Tardanza**: 15 min de tolerancia.
 - **Hora de terminación**: si marca la salida más de 15 min después de su salida a una hora que no es en punto ni y
   media (p. ej. 18:44), se le pregunta "¿A qué hora terminaste?" (18:30 o la marcada) y las horas se cuentan hasta
@@ -37,8 +37,18 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
 - **Almuerzo**: se descuenta 1 h (a las 12:00 por defecto). Si no almorzó, se marca "sin almuerzo" con quién lo autorizó.
 - **Extras**: quedan "por aprobar" (desde 2026-10-21). El supervisor da visto bueno y RRHH aprueba el pago.
 - **Semana con un festivo (meta 35 h, desde 2026-12-01)**: lo de después del horario sale como extra. Al dar visto
-  bueno, el supervisor pasa extras diurnas a ordinarias hasta completar 35 h (`horas_reponen_meta`); lo que sobra es extra.
-  Cuentan también los días "por revisar" que tienen horas.
+  bueno, el supervisor escoge de qué días pasan extras diurnas a ordinarias hasta completar 35 h (`horas_reponen_meta`; la
+  media hora del viernes va primero, máx. 9 h ordinarias al día); lo que sobra es extra. Cuentan los días "por revisar" con horas.
+  Solo cuentan los días normales: el domingo y el festivo TRABAJADOS no se tocan, no completan las 35 h ni cambian la meta.
+  La cuenta única es `planReposicion35`. Admin revisa todas las obras en Correcciones → "Semanas con festivo: quién no completó las 35 h".
+- **Horas que se deben de las 35 h** (semana con festivo; no es para reponer el festivo sino para completar las 35 h de esa
+  semana; en la app siempre se dice así. 22-dic-2026, autorizado por el usuario; riesgo legal avisado, consultar RRHH/abogado):
+  lo que falte al cerrar esa semana (máx. lo que el horario no alcanza: 1,5 h, o 1 h si el festivo es viernes) se guarda en
+  `deudas_festivo` cuando Admin toca "Guardar lo que deben", y se completa con las próximas extras de días normales
+  (`horas_reponen_deuda` + `repone_deuda_festivo` en el día), el festivo más viejo primero (`planDeudaFestivo`). No cuenta
+  para la meta de la semana en que se trabaja. Admin puede completar, deshacer o "No cobrar" en Correcciones → "Horas que
+  faltan para las 35 h". El colaborador ve "Debes…" / "✔ Completaste…". Deber horas NO quita el domingo: ese descuento es solo por
+  ausencia injustificada (día + domingo), y el día faltado no se suma a lo que se debe.
 - **Permiso pagado** (los de ley y los que Admin marque como pagados) cuenta para la meta semanal.
 - **Dominical/festivo**: recargo 90 % entre jul-2026 y jun-2027 (Ley 2466); ver `recargoDominicalFestivoPorFecha`.
 - **Domingo todo extra (desde 2026-11-01)**: el domingo no completa la meta semanal; todo lo trabajado es extra
