@@ -76,8 +76,18 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
 - **Supervisores**: leen solo los registros de sus obras, no sus propios días. Pueden corregir horarios de los últimos
   30 días y aprobar días por revisar de su obra. Solo ven los salarios que Admin comparte (`salarios_supervisores`,
   solo de su obra) y la copia de incapacidades sin diagnóstico (`incapacidades_publicas`).
-- **Panel del supervisor**: 4 pestañas. Pendientes (todo lo que espera su decisión, con selección de varias personas),
-  Consolidado (por semana y colaborador; al tocar a la persona se decide ahí mismo), Hoy y Más (salidas y día libre,
-  actividad, tabla del mes y Excel, semanas con festivo, obras, dashboard).
+- **Panel del supervisor**: 5 pestañas con icono. Pendientes (todo lo que espera su decisión, con selección de varias
+  personas), Consolidado (por semana y colaborador; al tocar a la persona se decide ahí mismo), Permisos, Hoy y Más
+  (alertas, cambiar de obra, salidas y día libre, actividad, tabla del mes y Excel, semanas con festivo, obras, dashboard).
+- **Motivo de las extras** (dic-2026): el supervisor escoge un motivo obligatorio al dar el visto bueno (`MOTIVOS_EXTRA`, uno
+  para varias personas; queda en `extras_supervisor.motivo`). RRHH lo ve antes de aprobar y sale en los Excel.
+- **Obra equivocada** (dic-2026): el supervisor pasa a la obra correcta a una o varias personas de SUS obras, últimos 30 días
+  (`obra_cambiada_supervisor`). Si la obra nueva es suya queda listo; si es de otro, el día cerrado queda por revisar para
+  ese supervisor. Se recalcula con el horario de la obra nueva. `obraEquivocadaDe` compara el GPS con las geocercas, también en
+  días de antes del 14-dic-2026 (cuando la app empezó a preguntar "¿Estás en otra obra?"); "Está bien así" lo quita de la
+  lista. Admin lo revisa por mes en Correcciones → "Obra equivocada según el GPS".
+- **Permisos para supervisores** (`permisos_supervisores`): copia sin la nota, el sustento ni las imágenes de las firmas; solo
+  se ve el tipo y qué firmas faltan. Se actualiza al firmar; los viejos los comparte Admin en Permisos → Historial →
+  "Compartir con supervisores" (90 días).
 - **Excel del supervisor GH-F-016**: un solo libro (Registro por obra con subtotales, Calendario y Datos). Factores
   1,25 / 1,35 / 1,75 / 1,9 / 2,15 / 2,65; valor hora = salario ÷ 30 ÷ 7.

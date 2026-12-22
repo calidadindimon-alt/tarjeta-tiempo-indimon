@@ -53,6 +53,7 @@ const codigo = [
   bloque('function semanaConMetaFestivo35('),
   bloque('function calcularJornadaDiaria('),
   bloque('const ESTADO_LEGIBLE_EXCEL = {') + ';', bloque('const ESTADO_EXTRAS_LEGIBLE = {') + ';',
+  bloque('function motivoExtraTexto('),
   bloque('function construirFilasDetalleHoras('),
   `return { LEY, recargoDominicalFestivoPorFecha, calcularJornadaDiaria, extrasPagables, metaSemanalOrdinaria,
     horasPactadasJornadaObra, construirFilasDetalleHoras,

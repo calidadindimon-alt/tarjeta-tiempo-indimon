@@ -188,7 +188,7 @@ service cloud.firestore {
         : !request.resource.data.diff(resource.data).affectedKeys().hasAny(['entrada_temprana_autorizada', 'permiso_id',
             'dias_vacaciones_permiso', 'revision_aprobada_por', 'revision_aprobada_en', 'extras_supervisor',
             'corregido_supervisor', 'permiso_remunerado', 'revision_aprobada_por_supervisor', 'entrada_temprana_decision',
-            'horas_reponen_meta', 'horas_reponen_deuda', 'repone_deuda_festivo']);
+            'horas_reponen_meta', 'horas_reponen_deuda', 'repone_deuda_festivo', 'obra_cambiada_supervisor', 'obra_confirmada_supervisor']);
     }
     // Al corregir o aprobar un día, el supervisor puede decir "lo citaron a esta hora" (se cuenta desde ahí) o quitarlo.
     function citacionSupervisorValida(n) {
@@ -301,8 +301,31 @@ service cloud.firestore {
       return 'revision_aprobada_por_supervisor' in k ? revisionSupervisorValida(fecha)
         : 'entrada_temprana_decision' in k ? entradaTempranaSupervisorValida(fecha)
         : ('horas_reponen_meta' in k || 'horas_reponen_deuda' in k) ? reposicionMetaSupervisorValida(fecha)
+        : 'obra_cambiada_supervisor' in k ? cambioObraSupervisorValido(fecha)
         // Un día que ya completó un festivo no lo corrige el supervisor: Admin lo deshace primero.
         : resource.data.get('horas_reponen_deuda', 0) == 0 && correccionSupervisorValida(fecha);
+    }
+    // CAMBIAR DE OBRA (dic-2026): el supervisor pasa a otra obra a quien marcó mal en la SUYA (últimos 30 días), firmando con su
+    // uid y dejando la obra anterior. Si la obra nueva también es suya, el estado no cambia; si es de otro supervisor, el día
+    // cerrado queda por revisar para que lo apruebe el de esa obra. No cambia entrada, salida ni almuerzo.
+    function cambioObraSupervisorValido(fecha) {
+      let n = request.resource.data;
+      let o = resource.data;
+      let m = n.obra_cambiada_supervisor;
+      let k = n.diff(o).affectedKeys();
+      return fechaValida(fecha) && request.time < tsDeFecha(fecha) + duration.value(31, 'd') &&
+        m.uid == request.auth.uid && m.de == o.obra && m.a == n.obra && n.obra != o.obra &&
+        m.motivo is string && m.motivo.size() <= 200 &&
+        o.get('horas_reponen_deuda', 0) == 0 && o.get('salida_id', null) == null && o.get('actividad_empresa', null) == null &&
+        n.obra in get(/databases/$(database)/documents/catalogos/listas).data.obras &&
+        (o.estado == 'activo' ? k.hasOnly(['obra', 'autoriza', 'obra_cambiada_supervisor'])
+          : (o.estado in ['completado', 'requiere_revision_admin'] &&
+             n.estado == (n.obra in get(/databases/$(database)/documents/supervisores/$(request.auth.uid)).data.obras ? o.estado : 'requiere_revision_admin') &&
+             k.hasOnly(['obra', 'autoriza', 'obra_cambiada_supervisor', 'estado', 'nota_revision', 'geocerca_entrada_excedida', 'extras_estado',
+               'horas_ordinarias', 'horas_extras_diurnas', 'horas_extras_nocturnas', 'horas_recargo_nocturno', 'es_dominical_festivo',
+               'horas_dominicales', 'minutos_tarde', 'horas_descuento_tardanza']) &&
+             (sinCambio('extras_estado') || n.get('extras_estado', null) == 'por_aprobar') &&
+             horasDiaCoherentes() && horasDentroDelTurno(n) && dominicalesCoherentes(n, fecha) && extrasCambiadasVuelvenAPorAprobar()));
     }
     // Si el supervisor también marca tarjeta (la cédula de su ficha de supervisor), sus PROPIOS días no los aprueba (por
     // revisar) ni les corrige el horario: eso lo hace Admin/RRHH (dic-2026). El visto bueno de sus extras sí lo da.
@@ -599,7 +622,12 @@ service cloud.firestore {
           (esSupervisorDeObra(resource.data.obra) &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['extras_supervisor']) &&
            request.resource.data.extras_supervisor.uid == request.auth.uid &&
-           request.resource.data.extras_supervisor.estado in ['aprobada', 'no_autorizada']) ||
+           request.resource.data.extras_supervisor.estado in ['aprobada', 'no_autorizada'] &&
+           request.resource.data.extras_supervisor.get('motivo', '') is string && request.resource.data.extras_supervisor.get('motivo', '').size() <= 200) ||
+          // "Está bien así": el GPS cae en otra obra, pero el supervisor confirma la que marcó.
+          (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['obra_confirmada_supervisor']) &&
+           request.resource.data.obra_confirmada_supervisor.uid == request.auth.uid) ||
           // Supervisor de esa obra: con su visto bueno, pasa extras diurnas a ordinarias para completar las 35 h (semana con festivo).
           (esSupervisorDeObra(resource.data.obra) && noEsSuPropioDia(cedula) && cambioSupervisorValido(fecha)) ||
           // "Entendido" en la decisión de RRHH sobre un permiso: solo ese campo, en cualquier día.
@@ -726,6 +754,30 @@ service cloud.firestore {
       // ENDURECIDO: borrar una solicitud exige Admin. Antes era "if true": cualquier colaborador (o cualquiera con las
       // credenciales públicas de Firebase) podía borrar solicitudes de permiso de los demás desde el Historial.
       allow delete: if esAdmin();
+    }
+
+    // PERMISOS PARA SUPERVISORES (dic-2026): copia de cada permiso SIN la nota, el sustento ni las imágenes de las firmas. Un
+    // supervisor solo lee los de gente de sus obras. La copia la escribe quien crea o firma el permiso (a veces sin sesión, por
+    // el enlace), así que solo se acepta si es IGUAL al permiso real; la obra solo la cambia Admin.
+    match /permisos_supervisores/{id} {
+      allow read: if esAdmin() || esSupervisorDeObra(resource.data.obra);
+      allow create: if copiaPermisoFiel(id);
+      allow update: if copiaPermisoFiel(id) && (request.resource.data.obra == resource.data.obra || esAdmin());
+      allow delete: if esAdmin();
+    }
+    function firmaFiel(copia, real) {
+      return copia.keys().hasOnly(['nombre', 'firmado']) && copia.nombre == real.get('nombre', '') && copia.firmado == real.get('firmado', false);
+    }
+    function copiaPermisoFiel(id) {
+      let c = request.resource.data;
+      let p = get(/databases/$(database)/documents/permisos/$(id)).data;
+      return c.keys().hasOnly(['cedula', 'trabajador', 'tipo', 'fecha', 'horas', 'dias', 'estado', 'creado_en', 'firmas', 'obra']) &&
+        c.obra is string && c.obra.size() > 0 && c.obra.size() <= 150 &&
+        c.cedula == p.get('trabajador_cedula', null) && c.trabajador == p.trabajador && c.tipo == p.tipo && c.fecha == p.fecha &&
+        c.horas == p.get('horas', '') && c.dias == p.get('dias_vacaciones', null) && c.estado == p.estado && c.creado_en == p.get('creado_en', '') &&
+        c.firmas.keys().hasOnly(['trabajador', 'jefe', 'supervisor', 'rrhh']) &&
+        firmaFiel(c.firmas.trabajador, p.firmantes.trabajador) && firmaFiel(c.firmas.jefe, p.firmantes.jefe) &&
+        firmaFiel(c.firmas.supervisor, p.firmantes.supervisor) && firmaFiel(c.firmas.rrhh, p.firmantes.rrhh);
     }
 
     // -------------------------------------------------------------------------

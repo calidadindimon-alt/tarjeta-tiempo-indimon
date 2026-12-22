@@ -41,6 +41,7 @@ const piezas = [
   bloqueBalanceado(fuente, 'function infoTipoPermiso('),
   bloqueBalanceado(fuente, 'function esTipoVariosDias('),
   bloqueBalanceado(fuente, 'const ESTADO_LEGIBLE_EXCEL = {') + ';',
+  bloqueBalanceado(fuente, 'function motivoExtraTexto('),
   bloqueBalanceado(fuente, 'function construirFilasDetalleHoras('),
   'return { LEY, calcularJornadaDiaria, esDiaFestivo, recargoDominicalFestivoPorFecha, horasParaMetaSemana, estadoExtras, extrasPagables, horasOrdinariasEnDescanso, calcularPagoExtras, calcularDiasDescontadosPorAusenciasMes, horasDeSalidaPermiso, horasPermisoDescontadasMes, construirFilasDetalleHoras, setCat: (c) => { catalogosCache = c; } };',
 ];
