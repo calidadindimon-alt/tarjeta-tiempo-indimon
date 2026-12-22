@@ -17,6 +17,7 @@ export function extraerExcelConsolidado(fuente) {
     bloqueBalanceado(fuente, 'function estadoExtras(r) {'),
     bloqueBalanceado(fuente, 'function horasTrabajadasRegistro(r) {'),
     bloqueBalanceado(fuente, 'const ESTADO_EXTRAS_LEGIBLE = {'),
+    bloqueBalanceado(fuente, 'function motivoExtraTexto('),
     bloqueBalanceado(fuente, 'function construirFilasDetalleHoras(rows) {'),
     bloqueBalanceado(fuente, 'function construirFilasPermisos(rows) {'),
     bloqueBalanceado(fuente, 'function construirFilasAusencias(rows) {'),

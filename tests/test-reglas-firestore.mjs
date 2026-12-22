@@ -319,6 +319,44 @@ await env.withSecurityRulesDisabled(async (ctx) => { const db = ctx.firestore();
 const pasa35 = { horas_ordinarias: 8.5, horas_extras_diurnas: 0, horas_reponen_meta: 0.5, extras_supervisor: { estado: 'aprobada', uid: 'sup1', horas: 0 } };
 await caso(S, 'sí pasa la media hora del viernes a las 35 h', SI, () => updateDoc(doc(sup, 'empleados/111/registros/2026-12-11'), pasa35));
 await caso(S, 'NO pasa horas del domingo a las 35 h', NO, () => updateDoc(doc(sup, 'empleados/111/registros/2026-12-13'), pasa35));
+// Motivo de las extras, cambio de obra y permisos para supervisores (dic-2026).
+const HACE4 = diaColombia(-4), HACE5 = diaColombia(-5), HACE6 = diaColombia(-6);
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore(), base = (f, x = {}) => ({ fecha: f, cedula: '111', obra: 'BODEGA', autoriza: 'X', estado: 'completado', entrada: '07:30', salida: '17:00', ...CERO, es_dominical_festivo: false, horas_ordinarias: 8.5, ...x });
+  await setDoc(doc(db, 'supervisores/sup3'), { nombre: 'TRES', activo: true, cedula: '777', obras: ['BODEGA', 'OBRA DOS'] });
+  await setDoc(doc(db, 'catalogos/listas'), { obras: ['BODEGA', 'PLANTA NORTE', 'OBRA DOS'] }, { merge: true });
+  await setDoc(doc(db, reg('111', HACE4)), base(HACE4)); await setDoc(doc(db, reg('111', HACE5)), base(HACE5)); await setDoc(doc(db, reg('111', HACE6)), base(HACE6, { estado: 'activo', salida: null, horas_ordinarias: 0 }));
+  const f = (n, si) => ({ nombre: n, cedula: '1', firma: si ? 'data:x' : null, firmado: si, firmado_en: null });
+  await setDoc(doc(db, 'permisos/pp1'), { trabajador: 'ANA', trabajador_cedula: '111', tipo: 'Vacaciones', fecha: '2026-12-23', horas: '2', dias_vacaciones: null, estado: 'pendiente', creado_en: 'x', nota: 'SECRETO', firmantes: { trabajador: f('A', true), jefe: f('B', false), supervisor: f('C', false), rrhh: f('D', false) } });
+});
+const sup3 = env.authenticatedContext('sup3').firestore(), nadie = env.unauthenticatedContext().firestore();
+const mueve = (a, uid = 'sup1', x = {}) => ({ obra: a, autoriza: 'Y', estado: 'requiere_revision_admin', nota_revision: 'x', geocerca_entrada_excedida: false, horas_ordinarias: 8, obra_cambiada_supervisor: { de: 'BODEGA', a, uid, nombre: 'S', motivo: 'mal marcada', en: 'x' }, ...x });
+await caso(S, 'sí aprueba extras con motivo', SI, () => updateDoc(doc(sup, reg('111', HACE4)), { extras_supervisor: { estado: 'aprobada', uid: 'sup1', motivo: 'Entrega urgente' } }));
+await caso(S, 'NO guarda un motivo larguísimo', NO, () => updateDoc(doc(sup, reg('111', HACE4)), { extras_supervisor: { estado: 'aprobada', uid: 'sup1', motivo: 'x'.repeat(300) } }));
+await caso(S, 'NO cambia la obra sin firmar el cambio', NO, () => updateDoc(doc(sup, reg('111', HACE4)), { obra: 'PLANTA NORTE' }));
+await caso(S, 'NO pasa a la obra de otro dejando el día aprobado', NO, () => updateDoc(doc(sup, reg('111', HACE4)), mueve('PLANTA NORTE', 'sup1', { estado: 'completado' })));
+await caso(S, 'NO pasa a una obra que no existe', NO, () => updateDoc(doc(sup, reg('111', HACE4)), mueve('INVENTADA')));
+await caso(S, 'NO cambia la entrada al cambiar la obra', NO, () => updateDoc(doc(sup, reg('111', HACE4)), mueve('PLANTA NORTE', 'sup1', { entrada: '06:00' })));
+await caso(S, 'NO firma el cambio de obra como otro', NO, () => updateDoc(doc(sup, reg('111', HACE4)), mueve('PLANTA NORTE', 'otro')));
+await caso(S, 'NO trae a su obra un día de otra obra', NO, () => updateDoc(doc(sup, reg('222', HACE3)), { ...mueve('BODEGA'), obra_cambiada_supervisor: { de: 'PLANTA NORTE', a: 'BODEGA', uid: 'sup1', motivo: 'x' } }));
+await caso(S, 'sí confirma que la obra está bien', SI, () => updateDoc(doc(sup, reg('111', HACE4)), { obra_confirmada_supervisor: { obra: 'BODEGA', uid: 'sup1' } }));
+await caso(S, 'sí pasa el día a la obra de otro supervisor (queda por revisar)', SI, () => updateDoc(doc(sup, reg('111', HACE4)), mueve('PLANTA NORTE')));
+await caso(S, 'NO sigue tocando el día que ya pasó', NO, () => updateDoc(doc(sup, reg('111', HACE4)), { extras_supervisor: { estado: 'aprobada', uid: 'sup1' } }));
+await caso(S, 'sí pasa el día entre dos obras suyas y queda listo', SI, () => updateDoc(doc(sup3, reg('111', HACE5)), mueve('OBRA DOS', 'sup3', { estado: 'completado' })));
+await caso(S, 'sí cambia la obra de un turno abierto (solo la obra)', SI, () => updateDoc(doc(sup, reg('111', HACE6)), { obra: 'PLANTA NORTE', autoriza: 'Y', obra_cambiada_supervisor: mueve('PLANTA NORTE').obra_cambiada_supervisor }));
+await caso(C, 'NO se cambia la obra con la firma del supervisor', NO, () => updateDoc(doc(ana, reg('111', HACE5)), { obra_cambiada_supervisor: { de: 'a', a: 'b', uid: 'u111' } }));
+const copia = (x = {}) => ({ cedula: '111', trabajador: 'ANA', tipo: 'Vacaciones', fecha: '2026-12-23', horas: '2', dias: null, estado: 'pendiente', creado_en: 'x', obra: 'BODEGA', firmas: { trabajador: { nombre: 'A', firmado: true }, jefe: { nombre: 'B', firmado: false }, supervisor: { nombre: 'C', firmado: false }, rrhh: { nombre: 'D', firmado: false } }, ...x });
+const pps = (db) => doc(db, 'permisos_supervisores/pp1');
+await caso(S, 'la copia del permiso NO acepta la nota', NO, () => setDoc(pps(ana), copia({ nota: 'SECRETO' })));
+await caso(S, 'la copia NO puede decir que está aprobado si no lo está', NO, () => setDoc(pps(ana), copia({ estado: 'aprobado' })));
+await caso(S, 'la copia NO puede inventar una firma', NO, () => setDoc(pps(ana), copia({ firmas: { ...copia().firmas, jefe: { nombre: 'B', firmado: true } } })));
+await caso(S, 'sí se crea la copia fiel del permiso (aunque sea sin sesión)', SI, () => setDoc(pps(nadie), copia()));
+await caso(S, 'NO se le cambia la obra a la copia', NO, () => updateDoc(pps(ana), { obra: 'PLANTA NORTE' }));
+await caso(S, 've los permisos de sus obras', SI, () => getDocs(query(collection(sup, 'permisos_supervisores'), where('obra', '==', 'BODEGA'))));
+await caso(S, 'NO ve los permisos de otra obra', NO, () => getDocs(query(collection(sup, 'permisos_supervisores'), where('obra', '==', 'PLANTA NORTE'))));
+await caso(S, 'NO lista los permisos completos (con la nota)', NO, () => getDocs(collection(sup, 'permisos')));
+await caso(C, 'un colaborador NO lee la copia', NO, () => getDoc(pps(ana)));
+await caso(S, 'NO borra la copia', NO, () => deleteDoc(pps(sup)));
 // Horas que se deben de un festivo (deudas_festivo).
 await env.withSecurityRulesDisabled(async (ctx) => {
   const db = ctx.firestore(), dd = (cedula, obras) => ({ cedula, nombre: 'X', obra: obras[0], obras, festivo: '2026-12-08', lunes: '2026-12-07', debe: 1.5, saldo: 1.5, pagos: {}, estado: 'activa', v: 1 });
