@@ -5,12 +5,12 @@ import { fileURLToPath } from 'url';
 import { leerFuente, bloqueBalanceado, hastaPuntoYComa } from './extraer-calculadora.mjs';
 const fuente = leerFuente(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'index.html'));
 const FESTIVOS = ['2026-12-08', '2026-12-25', '2027-01-01'];
-const piezas = ['function diasDeVacaciones(', 'function fechaSiguiente(', 'function getRangoSemana(', 'function metaSemanalOrdinaria(', 'function horasTrabajadasRegistro(', 'function estadoSemana35(',
+const piezas = ['function diasDeVacaciones(', 'function primerosDiasVacaciones(', 'function planVacacionesFormato(', 'function fechaSiguiente(', 'function getRangoSemana(', 'function metaSemanalOrdinaria(', 'function horasTrabajadasRegistro(', 'function estadoSemana35(',
   'function permisoEsDeLey(', 'function permisoDelDiaSePuedePagar(', 'function horasPermisoPagadoDia(', 'function horasPermisoParaMeta(', 'function manejoPermiso(', 'function horasPermisoCubiertas(', 'function esAusenciaSinHoras(', 'function semanaConMetaFestivo35(', 'function planReposicion35(', 'function ordinariasParaMeta(', 'function topeOrdinarioConSemana(', 'function festivoDeSemana(', 'function ultimoLaboralSemana(', 'function faltaPorHorario35(', 'function faltaReponer35(', 'function deudaDeFestivo(', 'function planDeudaFestivo(', 'function fechaAnterior(', 'function camposPagoDeuda('].map(m => bloqueBalanceado(fuente, m))
   .concat(['const FECHA_INICIO_META_FESTIVO_35 =', 'const HORAS_DESCUENTO_FESTIVO =', 'const HORARIO_PACTADO_HORAS =', 'const TIPOS_PERMISO_LEY_MANUAL =', 'const FECHA_INICIO_REPOSICION_35 =', 'const semanaReposicion35 =', 'const TOLERANCIA_SALIDA_MIN =', 'const semanaAntes ='].map(m => hastaPuntoYComa(fuente, m)));
 const f = new Function('FESTIVOS', `const LEY = { JORNADA_ORDINARIA_SEMANAL: 42, JORNADA_ORDINARIA_DIARIA_MAXIMA: 9 }; const esDiaFestivo = x => FESTIVOS.includes(x);
   const esDominicalOFestivo = x => esDiaFestivo(x) || new Date(x + 'T12:00:00').getDay() === 0;
-  ${piezas.join('\n')}\n${bloqueBalanceado(fuente, 'const sirveParaDeuda =')};\nreturn { diasDeVacaciones, estadoSemana35, horasPermisoPagadoDia, planReposicion35, topeOrdinarioConSemana, faltaReponer35, deudaDeFestivo, planDeudaFestivo, camposPagoDeuda, manejoPermiso, horasPermisoCubiertas };`)(FESTIVOS);
+  ${piezas.join('\n')}\n${bloqueBalanceado(fuente, 'const sirveParaDeuda =')};\nreturn { diasDeVacaciones, primerosDiasVacaciones, planVacacionesFormato, estadoSemana35, horasPermisoPagadoDia, planReposicion35, topeOrdinarioConSemana, faltaReponer35, deudaDeFestivo, planDeudaFestivo, camposPagoDeuda, manejoPermiso, horasPermisoCubiertas };`)(FESTIVOS);
 let bien = 0, total = 0;
 const caso = (n, a, b) => { total++; const ok = JSON.stringify(a) === JSON.stringify(b); if (ok) bien++; console.log(`${ok ? '✅' : '❌'} ${n}${ok ? '' : ` — esperado ${JSON.stringify(b)}, obtuvo ${JSON.stringify(a)}`}`); };
 caso('23 al 30 de dic: 6 días (sin el 25 festivo ni el domingo 27; el sábado 26 sí)', f.diasDeVacaciones('2026-12-23', '2026-12-30').length, 6);
@@ -82,4 +82,14 @@ caso('Un permiso de ley siempre se paga', f.manejoPermiso({ tipo_permiso: 'Cita 
 const DP = { id: 'a_p', festivo: '2026-12-14', lunes: '2026-12-14', tipo: 'permiso', saldo: 8.5 };
 caso('Lo repone: con extras de la misma semana (después del permiso) y del sábado', pd([x('2026-12-14', 8, 1), x('2026-12-16', 8.5, 1), x('2026-12-18', 8, 0.5), x('2026-12-19', 0, 5)], [DP]), ['12-16:0.5>a_p 12-18:0.5>a_p 12-19:5>a_p', 6, 2.5]);
 caso('Lo repone: el domingo no se toca', pd([x('2026-12-20', 0, 8)], [DP]), ['', 0, 8.5]);
+// Vacaciones del formato de 4 firmas: qué días marca (22-dic-2026).
+const V = (o, regs = [], hasta = '') => { const q = f.planVacacionesFormato({ fecha: '2026-12-21', dias_vacaciones: 6, ...o }, 'p1', new Map(regs), hasta); return [q.libres.map(d => d.slice(8)).join(' '), q.choca.length, q.hasta, q.cuadra]; };
+caso('Formato: sin último día cuenta 6 días y salta el 25 y el domingo', V({}), ['21 22 23 24 26 28', 0, '2026-12-28', true]);
+caso('Formato: con último día y los días cuadran', V({ fecha_fin: '2026-12-28' }), ['21 22 23 24 26 28', 0, '2026-12-28', true]);
+caso('Formato: los días no cuadran con las fechas: lo revisa Admin', V({ fecha_fin: '2026-12-26' }), ['21 22 23 24 26', 0, '2026-12-26', false]);
+caso('Formato: Admin cambia el último día', V({ fecha_fin: '2026-12-26' }, [], '2026-12-28'), ['21 22 23 24 26 28', 0, '2026-12-28', true]);
+caso('Formato: medio día no se marca solo', V({ dias_vacaciones: 1.5 }), ['21 22', 0, '2026-12-22', false]);
+caso('Formato: un día trabajado no se toca', V({}, [['2026-12-22', { entrada: '07:30', horas_ordinarias: 8.5 }]]), ['21 23 24 26 28', 1, '2026-12-28', false]);
+caso('Formato: su propio primer día sí se reemplaza', V({}, [['2026-12-21', { permiso_id: 'p1', horas_ordinarias: 0 }]]), ['21 22 23 24 26 28', 0, '2026-12-28', true]);
+caso('Formato: días ya cargados por "Voy a salir" no se repiten', V({ dias_vacaciones: 1 }, [['2026-12-21', { salida_id: 'z', permiso_id: 'p1' }]]), ['', 1, '2026-12-21', false]);
 console.log(`\n${bien} / ${total} casos correctos`); process.exit(bien === total ? 0 : 1);

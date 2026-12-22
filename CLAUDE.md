@@ -78,6 +78,11 @@ Reglas de seguridad en `firestore.rules`: las publica el usuario en la consola d
   no se deben horas. Día libre (p. ej. el 24-dic): el supervisor escoge
   el día trabajado que lo paga (con horas extra; no domingos ni festivos, por el recargo), que pasa a "por compensar" (no
   se paga además como extra); si faltan horas y lo marca, el día vale completo.
+- **Vacaciones por el formato de 4 firmas** (22-dic-2026): al pasar a nómina quedan día por día igual que las de "Voy a salir"
+  (`marcarVacacionesFormato`: crea la salida aprobada con el mismo id del permiso, `origen: 'formato_permiso'`, sin la nota).
+  El saldo se mueve una sola vez. Si los días no cuadran con las fechas o ya hay algo registrado, queda el primer día y Admin las
+  completa en Admin → Salidas → "Vacaciones del formato por completar" (también las viejas, 90 días). Para deshacerlas: "Anular" en
+  Salidas, antes de eliminar el formato. Las licencias de varios días todavía quedan solo en el primer día.
 - **Geocerca**: margen GPS máximo de 50 m. Marcar lejos de la obra deja el día "por revisar". El supervisor puede mover
   una geocerca máximo 1 km y con precisión de GPS menor a 100 m.
 - **Supervisores**: leen solo los registros de sus obras, no sus propios días. Pueden corregir horarios de los últimos
